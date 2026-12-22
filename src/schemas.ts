@@ -72,6 +72,7 @@ export const FixDispatchStatusSchema = z.enum([
   "skipped",
   "escalated",
   "dry_run",
+  "awaiting_conclusion",
 ]);
 
 export const PlannedActionKindSchema = z.enum([
@@ -169,9 +170,26 @@ export const PrStateRecordSchema = z.object({
 
 export type PrStateRecord = z.infer<typeof PrStateRecordSchema>;
 
+export const MonitoredIssueRecordSchema = z.object({
+  issueUrl: z.string().url(),
+  repo: z.string().min(1),
+  issueNumber: z.number().int().positive(),
+  owner: DefectOwnerSchema,
+  sourcePrNumber: z.number().int().positive(),
+  findingId: z.string().min(1),
+  reason: z.string().min(1),
+  lastCheckedAt: z.string(),
+  lastCommentCount: z.number().int().nonnegative(),
+  issueState: z.enum(["open", "closed"]),
+  hasNewConclusion: z.boolean(),
+});
+
+export type MonitoredIssueRecord = z.infer<typeof MonitoredIssueRecordSchema>;
+
 export const MonitorStateSchema = z.object({
   version: z.literal(1),
   prs: z.record(z.string(), PrStateRecordSchema),
+  monitoredIssues: z.record(z.string(), MonitoredIssueRecordSchema).optional(),
 });
 
 export type MonitorState = z.infer<typeof MonitorStateSchema>;

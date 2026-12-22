@@ -132,12 +132,18 @@ async function main(): Promise<void> {
   if (command === "monitor") {
     if (args.includes("--once")) {
       const summaries = await orchestrator.runSweep();
-      if (summaries.length === 0) {
+      const issueUpdates = await orchestrator.checkMonitoredIssueUpdates();
+      if (summaries.length === 0 && issueUpdates.length === 0) {
         console.log(`No open JS management-plane AutoPRs found in ${config.monitorRepo}.`);
         return;
       }
       for (const summary of summaries) {
         console.log(formatSummary(summary));
+      }
+      for (const update of issueUpdates) {
+        console.log(
+          `[MONITORED ISSUE UPDATE] ${update.record.issueUrl} (state=${update.record.issueState}, newComments=${update.newComments.length})`,
+        );
       }
       return;
     }

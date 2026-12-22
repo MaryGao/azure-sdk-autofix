@@ -23,6 +23,7 @@ export interface GitHubIssueSummary {
   title: string;
   body: string;
   state: string;
+  comments?: number;
   html_url: string;
 }
 
@@ -32,6 +33,7 @@ interface GitHubIssueResponse {
   title: string;
   body: string | null;
   state: string;
+  comments?: number;
   html_url: string;
 }
 
@@ -172,8 +174,30 @@ export class GitHubClient {
       title: raw.title,
       body: raw.body ?? "",
       state: raw.state,
+      ...(raw.comments !== undefined ? { comments: raw.comments } : {}),
       html_url: raw.html_url,
     };
+  }
+
+  async getIssue(repo: string, issueNumber: number): Promise<GitHubIssueSummary> {
+    const raw = await this.request<GitHubIssueResponse>(`/repos/${repo}/issues/${issueNumber}`);
+    return this.toIssueSummary(raw);
+  }
+
+  async listIssueComments(
+    repo: string,
+    issueNumber: number,
+  ): Promise<Array<{ id: number; author: string; body: string; createdAt: string; url: string }>> {
+    const raw = await this.request<GitHubIssueCommentResponse[]>(
+      `/repos/${repo}/issues/${issueNumber}/comments?per_page=100`,
+    );
+    return raw.map((comment) => ({
+      id: comment.id,
+      author: comment.user?.login ?? "unknown",
+      body: comment.body,
+      createdAt: comment.created_at,
+      url: comment.html_url,
+    }));
   }
 
   async listSubIssues(repo: string, parentIssueNumber: number): Promise<GitHubIssueSummary[]> {

@@ -273,13 +273,17 @@ export function buildFollowUpActions(
     );
 
     if (config.enabledFixOwners.has("tooling")) {
-      if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
+      if (
+        fixResult?.canFixDirectly === false ||
+        fixResult?.status === "awaiting_conclusion" ||
+        fixResult?.status === "escalated"
+      ) {
         actions.push(
           PlannedActionSchema.parse({
             kind: "none",
             executed: false,
             targetUrl: finding.url,
-            summary: `Tracked under ${config.toolingEpicIssue}; Fix Agent determined this tooling issue cannot be fixed directly (${fixResult.reason}).`,
+            summary: `Tracked under ${config.toolingEpicIssue}; not directly fixable (canFixDirectly=false) — awaiting manual triage & monitoring for further conclusions (${fixResult.reason}).`,
           }),
         );
       } else {
@@ -352,13 +356,17 @@ export function buildFollowUpActions(
     );
 
     if (config.enabledFixOwners.has("codegen")) {
-      if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
+      if (
+        fixResult?.canFixDirectly === false ||
+        fixResult?.status === "awaiting_conclusion" ||
+        fixResult?.status === "escalated"
+      ) {
         actions.push(
           PlannedActionSchema.parse({
             kind: "none",
             executed: false,
             targetUrl: finding.url,
-            summary: `Tracked under ${codegenEpic}; Fix Agent determined this emitter issue cannot be fixed directly (${fixResult.reason}).`,
+            summary: `Tracked under ${codegenEpic}; not directly fixable (canFixDirectly=false) — awaiting manual triage & monitoring for further conclusions (${fixResult.reason}).`,
           }),
         );
       } else {
@@ -387,6 +395,21 @@ export function buildFollowUpActions(
   }
 
   if (config.enabledFixOwners.has(triage.owner)) {
+    if (
+      fixResult?.canFixDirectly === false ||
+      fixResult?.status === "awaiting_conclusion" ||
+      fixResult?.status === "escalated"
+    ) {
+      return [
+        PlannedActionSchema.parse({
+          kind: "none",
+          executed: false,
+          targetUrl: finding.url,
+          summary: `Not directly fixable (canFixDirectly=false); awaiting manual triage & monitoring for further conclusions (${fixResult.reason}).`,
+        }),
+      ];
+    }
+
     if (triage.owner === "sdk") {
       return [buildSdkFixWorkflowAction(finding, triage, config, fixResult)];
     }

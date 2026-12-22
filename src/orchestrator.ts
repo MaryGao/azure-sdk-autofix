@@ -5,6 +5,12 @@ import {
   GitHubActionWriter,
 } from "./triage/actions.js";
 import { AppConfig } from "./config.js";
+import {
+  checkMonitoredIssues,
+  createMonitoredIssueRecord,
+  IssueConclusionUpdate,
+  IssueMonitorReader,
+} from "./fix/monitor.js";
 import { FixContextReader, prepareFixContext } from "./fix/runner.js";
 import { FoundryAgentClient } from "./foundry.js";
 import { GitHubClient, PullRequestSummary } from "./github.js";
@@ -68,6 +74,7 @@ export class PrMonitorOrchestrator {
       Partial<GitHubActionWriter> &
       Partial<ToolingSubIssueReader> &
       Partial<Pick<SpecPrReader, "listCommitPullRequests">> &
+      Partial<IssueMonitorReader> &
       FixContextReader,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
@@ -142,11 +149,11 @@ export class PrMonitorOrchestrator {
       if (matchedExistingIssue) {
         fixResult = {
           findingId: finding.findingId,
-          status: "skipped",
+          status: "awaiting_conclusion",
           owner: triage.owner,
           canFixDirectly: false,
           linkedIssueUrl: matchedExistingIssue.html_url,
-          reason: `Matched existing known issue ${matchedExistingIssue.html_url} (#${matchedExistingIssue.number}); linking existing issue and skipping direct fix for now.`,
+          reason: `Matched existing known issue ${matchedExistingIssue.html_url} (#${matchedExistingIssue.number}); linking existing issue and monitoring for manual triage conclusions.`,
         };
       } else if (gate.allowed) {
         const fixContext = await prepareFixContext(finding, triage, context, {
@@ -155,6 +162,9 @@ export class PrMonitorOrchestrator {
             : undefined,
         });
         fixResult = await this.foundry.dispatchFix(finding, triage, fixContext);
+        if (fixResult.canFixDirectly === false && fixResult.status === "dispatched") {
+          fixResult = { ...fixResult, status: "awaiting_conclusion" };
+        }
       } else {
         const escalationSuffix = triage.needsHumanEscalation
           ? ` (cc ${this.config.escalationMention})`
@@ -232,6 +242,23 @@ export class PrMonitorOrchestrator {
       };
       fixes.push(fixResult);
 
+      // Register non-directly-fixable issues for ongoing conclusion monitoring.
+      if (
+        (fixResult.canFixDirectly === false || fixResult.status === "awaiting_conclusion") &&
+        fixResult.linkedIssueUrl
+      ) {
+        this.state.trackMonitoredIssue(
+          createMonitoredIssueRecord({
+            issueUrl: fixResult.linkedIssueUrl,
+            owner: triage.owner,
+            sourcePrNumber: pr.number,
+            findingId: finding.findingId,
+            reason: fixResult.reason,
+            initialCommentCount: matchedExistingIssue?.comments ?? 0,
+          }),
+        );
+      }
+
       this.state.recordFindingResult(pr.number, pr.headSha, finding.findingId, triage, fixResult);
       this.state.save();
     }
@@ -251,6 +278,16 @@ export class PrMonitorOrchestrator {
   async processPrByNumber(prNumber: number): Promise<PrRunSummary> {
     const pr = await this.github.getPullRequest(this.config.monitorRepo, prNumber);
     return this.processPr(pr);
+  }
+
+  async checkMonitoredIssueUpdates(): Promise<IssueConclusionUpdate[]> {
+    if (!this.github.getIssue || !this.github.listIssueComments) {
+      return [];
+    }
+    return checkMonitoredIssues(this.state, {
+      getIssue: this.github.getIssue.bind(this.github),
+      listIssueComments: this.github.listIssueComments.bind(this.github),
+    });
   }
 
   async runSweep(): Promise<PrRunSummary[]> {
@@ -284,6 +321,15 @@ export class PrMonitorOrchestrator {
       console.log(
         `[${startedAt}] Sweep complete: ${summaries.length} open JS AutoPRs checked, ${newCount} new findings processed.`,
       );
+
+      const updates = await this.checkMonitoredIssueUpdates();
+      if (updates.length > 0) {
+        for (const update of updates) {
+          console.log(
+            `[MONITORED ISSUE UPDATE] ${update.record.issueUrl} (state=${update.record.issueState}, newComments=${update.newComments.length})`,
+          );
+        }
+      }
 
       if (signal?.aborted) {
         break;

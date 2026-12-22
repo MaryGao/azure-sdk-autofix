@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import {
   FixDispatchResult,
+  MonitoredIssueRecord,
   MonitorState,
   MonitorStateSchema,
   PrStateRecord,
@@ -19,6 +20,8 @@ export interface StateStore {
     fix?: FixDispatchResult,
   ): void;
   touchPr(prNumber: number, headSha: string): void;
+  trackMonitoredIssue(record: MonitoredIssueRecord): void;
+  listMonitoredIssues(): MonitoredIssueRecord[];
   save(): void;
 }
 
@@ -85,6 +88,17 @@ export class FileStateStore implements StateStore {
 
   touchPr(prNumber: number, headSha: string): void {
     this.ensurePr(prNumber, headSha);
+  }
+
+  trackMonitoredIssue(record: MonitoredIssueRecord): void {
+    if (!this.state.monitoredIssues) {
+      this.state.monitoredIssues = {};
+    }
+    this.state.monitoredIssues[record.issueUrl] = record;
+  }
+
+  listMonitoredIssues(): MonitoredIssueRecord[] {
+    return Object.values(this.state.monitoredIssues ?? {});
   }
 
   save(): void {

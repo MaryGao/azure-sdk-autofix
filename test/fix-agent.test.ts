@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppConfig } from "../src/config.js";
+import { checkMonitoredIssues } from "../src/fix/monitor.js";
 import { applyCodeEdits, resolveSafeRepoPath } from "../src/fix/patcher.js";
 import { buildSdkFixWorkflowAction, prepareFixContext } from "../src/fix/runner.js";
 import { FoundryAgentClient } from "../src/foundry.js";
@@ -389,5 +390,143 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
     );
     expect(github.addSubIssue).toHaveBeenCalledWith("Azure/typespec-azure", 6492, 990001);
     expect(applied.fixes[0].linkedIssueUrl).toBe("https://github.com/Azure/typespec-azure/issues/6501");
+  });
+
+  it("tracks canFixDirectly=false issues for manual triage and detects new issue conclusions", async () => {
+    const tmpDir = createTempRepo();
+    const stateFile = path.join(tmpDir, "state-monitor.json");
+    const pr: PullRequestSummary = {
+      number: 41189,
+      title: "[AutoPR @azure-arm-machinelearning]-generated-from-SDK Generation",
+      url: "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+      headSha: "sha41189",
+      author: "azure-sdk-automation[bot]",
+      labels: ["Mgmt"],
+      body: "",
+    };
+
+    const finding: ReviewFinding = {
+      ...sdkFinding,
+      findingId: "review_comment:9200",
+      prNumber: 41189,
+      prTitle: pr.title,
+      prUrl: pr.url,
+      headSha: pr.headSha,
+      commentId: 9200,
+    };
+
+    const triage: TriageResult = {
+      findingId: finding.findingId,
+      verdict: "confirmed_issue",
+      confidence: "high",
+      owner: "tooling",
+      targetRepo: "Azure/azure-sdk-for-js",
+      evidence: "Policy decision needed for writable-to-readonly major version bump.",
+      needsHumanEscalation: false,
+    };
+
+    const github = {
+      listOpenJsAutoPrs: vi.fn().mockResolvedValue([pr]),
+      getPullRequest: vi.fn().mockResolvedValue(pr),
+      getPrContext: vi.fn().mockResolvedValue({ pr, changedFiles: ["CHANGELOG.md"] }),
+      collectPrFindings: vi.fn().mockResolvedValue([finding]),
+      listSubIssues: vi.fn().mockResolvedValue([]),
+      createIssue: vi.fn().mockResolvedValue({
+        id: 777001,
+        number: 41300,
+        title: "[Tooling] Policy decision needed",
+        body: "Tracked under #41193",
+        state: "open",
+        comments: 0,
+        html_url: "https://github.com/Azure/azure-sdk-for-js/issues/41300",
+      }),
+      addSubIssue: vi.fn().mockResolvedValue(undefined),
+      replyToReviewComment: vi.fn().mockResolvedValue({
+        html_url: "https://github.com/Azure/azure-sdk-for-js/pull/41189#discussion_r9201",
+      }),
+      createIssueComment: vi.fn(),
+      dispatchWorkflow: vi.fn(),
+      getIssue: vi.fn().mockResolvedValue({
+        id: 777001,
+        number: 41300,
+        title: "[Tooling] Policy decision needed",
+        body: "Tracked under #41193",
+        state: "open",
+        comments: 1,
+        html_url: "https://github.com/Azure/azure-sdk-for-js/issues/41300",
+      }),
+      listIssueComments: vi.fn().mockResolvedValue([
+        {
+          id: 555,
+          author: "MaryGao",
+          body: "Conclusion: treat writable-to-readonly as major bump in changelog tool.",
+          createdAt: "2026-12-23T00:00:00Z",
+          url: "https://github.com/Azure/azure-sdk-for-js/issues/41300#issuecomment-555",
+        },
+      ]),
+    };
+
+    const foundry: FoundryAgentClient = {
+      setupAgents: vi.fn().mockResolvedValue([]),
+      triageFinding: vi.fn().mockResolvedValue(triage),
+      dispatchFix: vi.fn().mockResolvedValue({
+        findingId: finding.findingId,
+        status: "awaiting_conclusion",
+        owner: "tooling",
+        targetRepo: "Azure/azure-sdk-for-js",
+        canFixDirectly: false,
+        rootCauseAnalysis: "Requires human policy decision before modifying changelog tool.",
+        reason: "Needs manual triage conclusion first.",
+      }),
+    };
+
+    const state = new FileStateStore(stateFile);
+    const orchestrator = new PrMonitorOrchestrator(
+      {
+        githubToken: "test-token",
+        monitorRepo: "Azure/azure-sdk-for-js",
+        monitorIntervalMs: 1000,
+        monitorPrLimit: 10,
+        stateFile,
+        foundryProjectEndpoint: "https://example.services.ai.azure.com/api/projects/poc",
+        foundryApiVersion: "2025-11-15-preview",
+        foundryTriageAgentName: "triage",
+        foundryFixAgentName: "fix",
+        foundryModelDeployment: "gpt-4.1",
+        dryRun: false,
+        postGithubActions: true,
+        enabledFixOwners: new Set(["sdk", "tooling"]),
+        escalationMention: "@MaryGao",
+        toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+        codegenEpicIssue: "Azure/typespec-azure#6492",
+        sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
+        sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
+        sdkFixWorkflowRef: "main",
+      },
+      github,
+      foundry,
+      state,
+    );
+
+    const summary = await orchestrator.processPr(pr);
+    expect(summary.fixes[0].canFixDirectly).toBe(false);
+    expect(summary.fixes[0].status).toBe("awaiting_conclusion");
+    expect(github.dispatchWorkflow).not.toHaveBeenCalled();
+
+    // Linked issue is automatically tracked for conclusion monitoring.
+    const tracked = state.listMonitoredIssues();
+    expect(tracked).toHaveLength(1);
+    expect(tracked[0].issueUrl).toBe("https://github.com/Azure/azure-sdk-for-js/issues/41300");
+
+    // Subsequent monitor sweep detects MaryGao's new triage conclusion comment.
+    const updates = await checkMonitoredIssues(state, github);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].newComments).toHaveLength(1);
+    expect(updates[0].newComments[0].author).toBe("MaryGao");
+    expect(updates[0].record.hasNewConclusion).toBe(true);
+
+    // Next check with no new comments reports 0 updates.
+    const secondCheck = await checkMonitoredIssues(state, github);
+    expect(secondCheck).toHaveLength(0);
   });
 });
