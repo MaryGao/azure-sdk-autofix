@@ -171,12 +171,27 @@ export const FixDispatchResultSchema = z.object({
 
 export type FixDispatchResult = z.infer<typeof FixDispatchResultSchema>;
 
+export const FindingLifecycleStatusSchema = z.enum([
+  "new",
+  "triaged",
+  "awaiting_conclusion",
+  "ready_to_fix",
+  "fixing",
+  "draft_pr_open",
+  "resolved",
+  "escalated",
+  "skipped",
+]);
+
+export type FindingLifecycleStatus = z.infer<typeof FindingLifecycleStatusSchema>;
+
 export const PrStateRecordSchema = z.object({
   prNumber: z.number().int().positive(),
   headSha: z.string(),
   lastCheckedAt: z.string(),
   processedFindingIds: z.array(z.string()),
   findingHeadShas: z.record(z.string(), z.string()).default({}),
+  findingStatuses: z.record(z.string(), FindingLifecycleStatusSchema).default({}),
   triageResults: z.record(z.string(), TriageResultSchema),
   fixResults: z.record(z.string(), FixDispatchResultSchema),
 });

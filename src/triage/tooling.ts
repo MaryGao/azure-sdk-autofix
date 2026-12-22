@@ -1,3 +1,4 @@
+import { getLanguageProfile } from "../languages.js";
 import { GitHubClient, GitHubIssueSummary, parseIssueRef } from "../github.js";
 import { FixDispatchResult, ReviewFinding, TriageResult } from "../schemas.js";
 
@@ -97,10 +98,11 @@ export function buildProposedToolingIssue(
 ): { title: string; body: string } {
   const isFalsePositive = triage.verdict === "false_positive";
   const reviewSystem = formatReviewSystem(finding.source);
+  const languageProfile = getLanguageProfile(finding.repo);
   const prefix = isFalsePositive
     ? reviewSystem.prefix
     : triage.owner === "codegen"
-      ? "[typespec-ts]"
+      ? languageProfile.codegenIssuePrefix
       : "[Tooling]";
   const summarySource = (
     triage.reviewImprovementCandidate?.trim() ||
@@ -136,6 +138,76 @@ export function buildProposedToolingIssue(
   lines.push("", "## Original Review Comment", `> ${finding.body.replace(/\r?\n/g, "\n> ")}`);
 
   return { title, body: lines.join("\n") };
+}
+
+export interface RankedSubIssueCandidate {
+  issue: GitHubIssueSummary;
+  score: number;
+  titleHits: number;
+}
+
+export type SubIssueDedupJudge = (
+  candidate: GitHubIssueSummary,
+  finding: ReviewFinding,
+  triage: TriageResult,
+) => Promise<{ isDuplicate: boolean; reason: string }>;
+
+export function rankCandidateSubIssues(
+  subIssues: GitHubIssueSummary[],
+  finding: ReviewFinding,
+  triage: TriageResult,
+  limit = 5,
+): RankedSubIssueCandidate[] {
+  if (subIssues.length === 0) {
+    return [];
+  }
+
+  const queryText = [
+    triage.evidence,
+    triage.reviewImprovementCandidate ?? "",
+    triage.fixTarget ?? "",
+    finding.path ?? "",
+    finding.body,
+  ].join(" ");
+  const queryTokens = tokenizeForDedup(queryText);
+  if (queryTokens.size === 0) {
+    return [];
+  }
+
+  const scored: RankedSubIssueCandidate[] = [];
+
+  for (const issue of subIssues) {
+    const titleTokens = tokenizeForDedup(issue.title);
+    if (titleTokens.size === 0) {
+      continue;
+    }
+
+    let titleHits = 0;
+    for (const token of titleTokens) {
+      if (queryTokens.has(token)) {
+        titleHits++;
+      }
+    }
+
+    const titleRecall = titleHits / titleTokens.size;
+    const bodyTokens = tokenizeForDedup(issue.body);
+    let bodyHits = 0;
+    for (const token of bodyTokens) {
+      if (queryTokens.has(token)) {
+        bodyHits++;
+      }
+    }
+    const bodyBonus = bodyTokens.size > 0 ? Math.min(0.15, (bodyHits / bodyTokens.size) * 0.15) : 0;
+    const openBonus = issue.state === "open" ? 0.05 : 0;
+    const rawScore = titleHits >= 1 ? titleRecall + bodyBonus + openBonus : 0;
+    const score = Math.min(1, Number(rawScore.toFixed(3)));
+
+    if (score > 0) {
+      scored.push({ issue, score, titleHits });
+    }
+  }
+
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 export function findMatchingSubIssue(
@@ -189,58 +261,12 @@ export function findMatchingSubIssue(
   }
 
   // 3. Token overlap between the finding/triage text and each sub-issue title + body.
-  const queryText = [
-    triage.evidence,
-    triage.reviewImprovementCandidate ?? "",
-    triage.fixTarget ?? "",
-    finding.path ?? "",
-    finding.body,
-  ].join(" ");
-  const queryTokens = tokenizeForDedup(queryText);
-  if (queryTokens.size === 0) {
-    return { matchedIssue: undefined, score: 0 };
+  const ranked = rankCandidateSubIssues(subIssues, finding, triage, 5);
+  const best = ranked.find((candidate) => candidate.titleHits >= 2);
+  if (best && best.score >= 0.35) {
+    return { matchedIssue: best.issue, score: best.score };
   }
-
-  let bestIssue: GitHubIssueSummary | undefined;
-  let bestScore = 0;
-
-  for (const issue of subIssues) {
-    const titleTokens = tokenizeForDedup(issue.title);
-    if (titleTokens.size === 0) {
-      continue;
-    }
-
-    let titleHits = 0;
-    for (const token of titleTokens) {
-      if (queryTokens.has(token)) {
-        titleHits++;
-      }
-    }
-
-    const titleRecall = titleHits / titleTokens.size;
-    // Also consider issue body tokens with lower weight when title has partial match.
-    const bodyTokens = tokenizeForDedup(issue.body);
-    let bodyHits = 0;
-    for (const token of bodyTokens) {
-      if (queryTokens.has(token)) {
-        bodyHits++;
-      }
-    }
-    const bodyBonus = bodyTokens.size > 0 ? Math.min(0.15, (bodyHits / bodyTokens.size) * 0.15) : 0;
-    const openBonus = issue.state === "open" ? 0.05 : 0;
-    const score = titleHits >= 2 ? titleRecall + bodyBonus + openBonus : 0;
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestIssue = issue;
-    }
-  }
-
-  // Require at least 2 matching title tokens and >= 0.35 weighted score to avoid false dedup.
-  if (bestIssue && bestScore >= 0.35) {
-    return { matchedIssue: bestIssue, score: Math.min(1, Number(bestScore.toFixed(3))) };
-  }
-  return { matchedIssue: undefined, score: Number(bestScore.toFixed(3)) };
+  return { matchedIssue: undefined, score: best?.score ?? 0 };
 }
 
 export async function resolveToolingSubIssue(
@@ -249,6 +275,7 @@ export async function resolveToolingSubIssue(
   parentEpic: string,
   github: ToolingSubIssueReader,
   fixResult?: Pick<FixDispatchResult, "linkedIssueUrl">,
+  dedupJudge?: SubIssueDedupJudge,
 ): Promise<ToolingIssueResolution> {
   const { repo: parentRepo, issueNumber: parentIssueNumber } = parseIssueRef(parentEpic);
   const { title: proposedTitle, body: proposedBody } = buildProposedToolingIssue(
@@ -274,11 +301,68 @@ export async function resolveToolingSubIssue(
   }
 
   const { matchedIssue, score } = findMatchingSubIssue(subIssues, finding, triage, fixResult);
+  if (matchedIssue) {
+    // If an LLM dedup judge is provided and the deterministic score is borderline (< 0.65),
+    // verify the match to prevent false merges.
+    if (dedupJudge && score < 0.65) {
+      try {
+        const verdict = await dedupJudge(matchedIssue, finding, triage);
+        if (!verdict.isDuplicate) {
+          return {
+            parentEpic,
+            parentRepo,
+            parentIssueNumber,
+            matchedIssue: undefined,
+            matchScore: score,
+            proposedTitle,
+            proposedBody,
+          };
+        }
+      } catch {
+        // Keep deterministic match on judge error.
+      }
+    }
+    return {
+      parentEpic,
+      parentRepo,
+      parentIssueNumber,
+      matchedIssue,
+      matchScore: score,
+      proposedTitle,
+      proposedBody,
+    };
+  }
+
+  // Hybrid retrieval: if deterministic match missed a paraphrase, ask the judge on top candidates (>= 0.18).
+  if (dedupJudge) {
+    const candidates = rankCandidateSubIssues(subIssues, finding, triage, 5).filter(
+      (c) => c.score >= 0.18,
+    );
+    for (const candidate of candidates) {
+      try {
+        const verdict = await dedupJudge(candidate.issue, finding, triage);
+        if (verdict.isDuplicate) {
+          return {
+            parentEpic,
+            parentRepo,
+            parentIssueNumber,
+            matchedIssue: candidate.issue,
+            matchScore: candidate.score,
+            proposedTitle,
+            proposedBody,
+          };
+        }
+      } catch {
+        // Continue checking remaining candidates.
+      }
+    }
+  }
+
   return {
     parentEpic,
     parentRepo,
     parentIssueNumber,
-    matchedIssue,
+    matchedIssue: undefined,
     matchScore: score,
     proposedTitle,
     proposedBody,

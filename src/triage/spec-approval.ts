@@ -1,4 +1,5 @@
 import { GitHubClient, PullRequestSummary } from "../github.js";
+import { getLanguageProfile, SdkLanguage } from "../languages.js";
 import { SpecBreakingChangeCheck, SpecBreakingChangeCheckSchema } from "../schemas.js";
 
 export type SpecPrReader = Pick<GitHubClient, "getPullRequest" | "listCommitPullRequests">;
@@ -9,24 +10,14 @@ export interface SpecReference {
   commitSha?: string;
 }
 
-const JS_BREAKING_APPROVAL_LABELS = new Set([
-  "breakingchange-javascript-sdk-approved",
-  "breakingchange-javascript-sdk-suppression-approved",
-]);
-
-const JS_BREAKING_REQUIRED_LABELS = new Set([
-  "breakingchange-javascript-sdk",
-  "breakingchange-javascript-sdk-suppression",
-]);
-
 const GENERAL_BREAKING_REQUIRED_LABELS = new Set([
   "breakingchangereviewrequired",
   "breakingchange-review-required",
 ]);
 
-function isGeneralBreakingApprovalLabel(label: string): boolean {
+function isGeneralBreakingApprovalLabel(label: string, langApprovalLabels: Set<string>): boolean {
   const lower = label.toLowerCase();
-  if (JS_BREAKING_APPROVAL_LABELS.has(lower)) {
+  if (langApprovalLabels.has(lower)) {
     return true;
   }
   return (
@@ -70,25 +61,29 @@ export function evaluateSpecBreakingChangeApproval(
   specPr: Pick<PullRequestSummary, "number" | "url" | "labels">,
   specRepo: string,
   specCommitSha?: string,
+  language: SdkLanguage = "js",
 ): SpecBreakingChangeCheck {
+  const profile = getLanguageProfile(language);
+  const langApprovalSet = new Set(profile.specBreakingApprovalLabels.map((l) => l.toLowerCase()));
+  const langRequiredSet = new Set(profile.specBreakingRequiredLabels.map((l) => l.toLowerCase()));
+  const langLabel = language.toUpperCase();
+
   const labels = specPr.labels;
   const lowerLabels = labels.map((label) => label.toLowerCase());
 
-  const jsApproved = labels.filter((label) =>
-    JS_BREAKING_APPROVAL_LABELS.has(label.toLowerCase()),
+  const langApproved = labels.filter((label) => langApprovalSet.has(label.toLowerCase()));
+  const generalApproved = labels.filter((label) =>
+    isGeneralBreakingApprovalLabel(label, langApprovalSet),
   );
-  const generalApproved = labels.filter((label) => isGeneralBreakingApprovalLabel(label));
-  const jsRequired = labels.filter((label) =>
-    JS_BREAKING_REQUIRED_LABELS.has(label.toLowerCase()),
-  );
+  const langRequired = labels.filter((label) => langRequiredSet.has(label.toLowerCase()));
   const generalRequired = labels.filter((label) =>
     GENERAL_BREAKING_REQUIRED_LABELS.has(label.toLowerCase()),
   );
 
-  // JS-specific breaking-change approval label is authoritative even when
-  // BreakingChangeReviewRequired / BreakingChange-JavaScript-Sdk remain on the PR.
-  if (jsApproved.length > 0) {
-    const matchedLabels = Array.from(new Set([...jsApproved, ...generalApproved]));
+  // Language-specific breaking-change approval label is authoritative even when
+  // BreakingChangeReviewRequired / BreakingChange-<Lang>-Sdk remain on the PR.
+  if (langApproved.length > 0) {
+    const matchedLabels = Array.from(new Set([...langApproved, ...generalApproved]));
     return SpecBreakingChangeCheckSchema.parse({
       status: "approved",
       severity: "small_issue",
@@ -97,12 +92,12 @@ export function evaluateSpecBreakingChangeApproval(
       specPrUrl: specPr.url,
       specCommitSha,
       matchedLabels,
-      summary: `Spec PR ${specRepo}#${specPr.number} has JS breaking-change approval (${matchedLabels.join(", ")}) -> small issue.`,
+      summary: `Spec PR ${specRepo}#${specPr.number} has ${langLabel} breaking-change approval (${matchedLabels.join(", ")}) -> small issue.`,
     });
   }
 
-  // General breaking-change approval without an unapproved JS-specific breaking-change flag.
-  if (generalApproved.length > 0 && jsRequired.length === 0) {
+  // General breaking-change approval without an unapproved language-specific breaking-change flag.
+  if (generalApproved.length > 0 && langRequired.length === 0) {
     return SpecBreakingChangeCheckSchema.parse({
       status: "approved",
       severity: "small_issue",
@@ -115,11 +110,11 @@ export function evaluateSpecBreakingChangeApproval(
     });
   }
 
-  // Pending JS or general breaking-change review labels, or no approval labels at all.
-  const unmatchedReviewLabels = Array.from(new Set([...jsRequired, ...generalRequired]));
+  // Pending language or general breaking-change review labels, or no approval labels at all.
+  const unmatchedReviewLabels = Array.from(new Set([...langRequired, ...generalRequired]));
   const detail =
     unmatchedReviewLabels.length > 0
-      ? `pending review labels without JS approval (${unmatchedReviewLabels.join(", ")})`
+      ? `pending review labels without ${langLabel} approval (${unmatchedReviewLabels.join(", ")})`
       : `no breaking-change approval labels found (labels: ${lowerLabels.length > 0 ? labels.join(", ") : "none"})`;
 
   return SpecBreakingChangeCheckSchema.parse({
@@ -137,6 +132,7 @@ export function evaluateSpecBreakingChangeApproval(
 export async function checkSpecBreakingChangeApproval(
   prBody: string,
   github: SpecPrReader,
+  language: SdkLanguage = "js",
 ): Promise<SpecBreakingChangeCheck> {
   const ref = extractSpecReference(prBody);
   if (!ref) {
@@ -168,7 +164,7 @@ export async function checkSpecBreakingChangeApproval(
       });
     }
 
-    return evaluateSpecBreakingChangeApproval(specPr, ref.repo, ref.commitSha);
+    return evaluateSpecBreakingChangeApproval(specPr, ref.repo, ref.commitSha, language);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return SpecBreakingChangeCheckSchema.parse({

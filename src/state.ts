@@ -4,6 +4,7 @@ import { TableClient, TableEntity } from "@azure/data-tables";
 import { DefaultAzureCredential } from "@azure/identity";
 import { AppConfig } from "./config.js";
 import {
+  FindingLifecycleStatus,
   FixDispatchResult,
   MonitoredIssueRecord,
   MonitorState,
@@ -16,6 +17,7 @@ import {
 export interface StateStore {
   init?(): Promise<void>;
   getPrState(prNumber: number): Promise<PrStateRecord | undefined>;
+  listPrStates?(): Promise<PrStateRecord[]>;
   hasProcessedFinding(prNumber: number, findingId: string, headSha?: string): Promise<boolean>;
   recordFindingResult(
     prNumber: number,
@@ -24,10 +26,40 @@ export interface StateStore {
     triage: TriageResult,
     fix?: FixDispatchResult,
   ): Promise<void>;
+  updateFindingStatus?(
+    prNumber: number,
+    findingId: string,
+    status: FindingLifecycleStatus,
+  ): Promise<void>;
   touchPr(prNumber: number, headSha: string): Promise<void>;
   trackMonitoredIssue(record: MonitoredIssueRecord): Promise<void>;
   listMonitoredIssues(): Promise<MonitoredIssueRecord[]>;
   save(): Promise<void>;
+}
+
+export function deriveFindingLifecycleStatus(
+  triage: TriageResult,
+  fix?: FixDispatchResult,
+): FindingLifecycleStatus {
+  if (triage.verdict === "no_issue" || triage.verdict === "false_positive") {
+    return "resolved";
+  }
+  if (triage.needsHumanEscalation || fix?.status === "escalated") {
+    return "escalated";
+  }
+  if (fix?.draftPrUrl) {
+    return "draft_pr_open";
+  }
+  if (fix?.status === "awaiting_conclusion" || fix?.canFixDirectly === false) {
+    return "awaiting_conclusion";
+  }
+  if (fix?.status === "dispatched") {
+    return "fixing";
+  }
+  if (fix?.status === "skipped" || fix?.status === "dry_run") {
+    return "skipped";
+  }
+  return "triaged";
 }
 
 /**
@@ -52,6 +84,7 @@ function createPrRecord(prNumber: number, headSha: string): PrStateRecord {
     lastCheckedAt: new Date().toISOString(),
     processedFindingIds: [],
     findingHeadShas: {},
+    findingStatuses: {},
     triageResults: {},
     fixResults: {},
   };
@@ -81,6 +114,10 @@ function applyFindingResult(
     record.processedFindingIds.push(findingId);
   }
   record.findingHeadShas[findingId] = headSha;
+  if (!record.findingStatuses) {
+    record.findingStatuses = {};
+  }
+  record.findingStatuses[findingId] = deriveFindingLifecycleStatus(triage, fix);
   record.triageResults[findingId] = triage;
   if (fix) {
     record.fixResults[findingId] = fix;
@@ -116,6 +153,26 @@ export class FileStateStore implements StateStore {
 
   async getPrState(prNumber: number): Promise<PrStateRecord | undefined> {
     return this.state.prs[String(prNumber)];
+  }
+
+  async listPrStates(): Promise<PrStateRecord[]> {
+    return Object.values(this.state.prs);
+  }
+
+  async updateFindingStatus(
+    prNumber: number,
+    findingId: string,
+    status: FindingLifecycleStatus,
+  ): Promise<void> {
+    const record = this.state.prs[String(prNumber)];
+    if (!record) {
+      return;
+    }
+    if (!record.findingStatuses) {
+      record.findingStatuses = {};
+    }
+    record.findingStatuses[findingId] = status;
+    record.lastCheckedAt = new Date().toISOString();
   }
 
   async hasProcessedFinding(

@@ -8,6 +8,16 @@ on:
         required: true
         type: string
         default: "Azure/azure-sdk-for-js"
+      sdk_language:
+        description: "Target SDK language profile (js, go, python)"
+        required: false
+        type: string
+        default: "js"
+      fix_mode:
+        description: "Fix execution mode: 'patch' (apply edits_json) or 'iterative' (in-runner Fix Agent loop)"
+        required: false
+        type: string
+        default: "patch"
       source_pr_number:
         description: "Originating AutoPR number"
         required: true
@@ -24,11 +34,16 @@ on:
         description: "Maintained SDK file or package path to update"
         required: true
         type: string
-      validation_command:
-        description: "Build/test command to run before opening the draft PR"
-        required: true
+      validation_preset:
+        description: "Allowlisted validation preset (build, test, build_and_test, lint, changelog_check)"
+        required: false
         type: string
-        default: "npm run build && npm test"
+        default: "build_and_test"
+      validation_command:
+        description: "Legacy validation hint (mapped strictly to an allowlisted preset; never executed as raw shell)"
+        required: false
+        type: string
+        default: "build_and_test"
       fix_summary:
         description: "Concise summary of the confirmed SDK defect and fix"
         required: true
@@ -108,7 +123,20 @@ jobs:
           node-version: "22"
 
       - name: Setup pnpm
+        if: inputs.sdk_language == 'js' || inputs.sdk_language == ''
         uses: pnpm/action-setup@v4
+
+      - name: Setup Go (when sdk_language is go)
+        if: inputs.sdk_language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Setup Python (when sdk_language is python)
+        if: inputs.sdk_language == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Apply structured Fix Agent edits atomically
         env:
@@ -118,29 +146,34 @@ jobs:
         run: |
           echo "Target path: ${FIX_TARGET}"
           echo "Fix summary: ${FIX_SUMMARY}"
+          cd autofix-runner
+          npm ci --ignore-scripts
           if [ -z "${EDITS_JSON}" ]; then
-            echo "No structured edits_json provided; skipping patch application."
+            echo "No structured edits_json provided; skipping direct patch application."
             exit 0
           fi
           printf '%s' "${EDITS_JSON}" > "${RUNNER_TEMP}/edits.json"
-          cd autofix-runner
-          npm ci --ignore-scripts
           npm run dev -- apply-fix "${RUNNER_TEMP}/edits.json" --repo-dir "../target-repo"
 
-      - name: Validate build and tests
-        working-directory: target-repo
+      - name: Validate build and tests (allowlisted presets only)
         env:
           FIX_TARGET: ${{ inputs.fix_target }}
-          VALIDATION_CMD: ${{ inputs.validation_command }}
+          SDK_LANGUAGE: ${{ inputs.sdk_language }}
+          VALIDATION_PRESET: ${{ inputs.validation_preset || inputs.validation_command }}
         run: |
-          if git diff --quiet; then
+          if git -C target-repo diff --quiet; then
             echo "No file changes produced; skipping validation and draft PR creation."
             echo "HAS_CHANGES=false" >> "$GITHUB_ENV"
             exit 0
           fi
           echo "HAS_CHANGES=true" >> "$GITHUB_ENV"
-          echo "Running validation: ${VALIDATION_CMD}"
-          bash -lc "${VALIDATION_CMD}"
+          echo "Running allowlisted validation preset: ${VALIDATION_PRESET} (language=${SDK_LANGUAGE})"
+          cd autofix-runner
+          npm run dev -- run-validation \
+            --preset "${VALIDATION_PRESET}" \
+            --repo-dir "../target-repo" \
+            --package-path "${FIX_TARGET}" \
+            --language "${SDK_LANGUAGE}"
 
       - name: Push branch and open Draft PR (never approve or merge)
         if: env.HAS_CHANGES == 'true'

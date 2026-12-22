@@ -245,7 +245,11 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
     const previewSummary = await previewOrchestrator.processPr(pr);
     const rendered = formatSummary(previewSummary);
 
-    expect(github.getFileContent).toHaveBeenCalledTimes(1);
+    expect(github.getFileContent).toHaveBeenCalledWith(
+      "Azure/azure-sdk-for-js",
+      "sdk/containerservice/arm-containerservice/CHANGELOG.md",
+      pr.headSha,
+    );
     expect(foundry.dispatchFix).toHaveBeenCalledWith(
       sdkFinding,
       sdkTriage,

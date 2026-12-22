@@ -11,11 +11,31 @@ export interface PullRequestSummary {
   createdAt?: string;
 }
 
+export interface TriageEvidence {
+  diffHunk?: string;
+  threadReplies?: Array<{ author: string; body: string; createdAt: string }>;
+  packageInfo?: {
+    packageDir: string;
+    name?: string;
+    version?: string;
+    changelogExcerpt?: string;
+  };
+  specApproval?: {
+    status: string;
+    severity: string;
+    specPrUrl?: string;
+    matchedLabels: string[];
+    summary: string;
+  };
+}
+
 export interface PullRequestContext {
   pr: PullRequestSummary;
   changedFiles: string[];
+  changedFilePatches?: Record<string, string>;
   targetFilePath?: string;
   targetFileContent?: string;
+  triageEvidence?: TriageEvidence;
 }
 
 export interface GitHubIssueSummary {
@@ -77,6 +97,7 @@ interface GitHubReviewResponse {
 interface GitHubReviewCommentResponse {
   id: number;
   pull_request_review_id?: number | null;
+  in_reply_to_id?: number | null;
   body: string;
   path?: string;
   line?: number | null;
@@ -96,6 +117,18 @@ interface GitHubIssueCommentResponse {
 
 interface GitHubPrFileResponse {
   filename: string;
+  patch?: string;
+}
+
+export interface PrReviewCommentRecord {
+  id: number;
+  inReplyToId?: number;
+  author: string;
+  body: string;
+  path?: string;
+  line?: number;
+  createdAt: string;
+  url: string;
 }
 
 const NOISE_AUTHORS = new Set([
@@ -590,13 +623,38 @@ export class GitHubClient {
     return matching.slice(0, limit);
   }
 
+  async listPrReviewComments(repo: string, prNumber: number): Promise<PrReviewCommentRecord[]> {
+    const raw = await this.requestPaginated<GitHubReviewCommentResponse>(
+      `/repos/${repo}/pulls/${prNumber}/comments?per_page=100`,
+    );
+    return raw.map((comment) => ({
+      id: comment.id,
+      ...(comment.in_reply_to_id ? { inReplyToId: comment.in_reply_to_id } : {}),
+      author: comment.user?.login ?? "unknown",
+      body: comment.body,
+      ...(comment.path ? { path: comment.path } : {}),
+      ...(comment.line ?? comment.original_line
+        ? { line: (comment.line ?? comment.original_line) as number }
+        : {}),
+      createdAt: comment.created_at,
+      url: comment.html_url,
+    }));
+  }
+
   async getPrContext(repo: string, pr: PullRequestSummary): Promise<PullRequestContext> {
     const files = await this.requestPaginated<GitHubPrFileResponse>(
       `/repos/${repo}/pulls/${pr.number}/files?per_page=100`,
     );
+    const changedFilePatches: Record<string, string> = {};
+    for (const file of files.slice(0, 60)) {
+      if (file.patch) {
+        changedFilePatches[file.filename] = file.patch.slice(0, 4000);
+      }
+    }
     return {
       pr,
       changedFiles: files.map((file) => file.filename),
+      ...(Object.keys(changedFilePatches).length > 0 ? { changedFilePatches } : {}),
     };
   }
 

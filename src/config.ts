@@ -1,12 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { getLanguageProfile, SdkLanguage } from "./languages.js";
 import { DefectOwner, DefectOwnerSchema } from "./schemas.js";
 
 export type StateStoreType = "file" | "azure-table";
+export type FixExecutionMode = "patch" | "iterative";
 
 export interface AppConfig {
   githubToken: string;
+  sdkLanguage: SdkLanguage;
   monitorRepo: string;
   monitorIntervalMs: number;
   monitorPrLimit: number;
@@ -25,6 +28,8 @@ export interface AppConfig {
   foundryApiKey?: string;
   dryRun: boolean;
   postGithubActions: boolean;
+  enableDeterministicTriageRules?: boolean;
+  fixMode?: FixExecutionMode;
   enabledFixOwners: Set<DefectOwner>;
   escalationMention: string;
   toolingEpicIssue: string;
@@ -34,6 +39,9 @@ export interface AppConfig {
   sdkFixWorkflowRepo?: string;
   sdkFixWorkflowFile: string;
   sdkFixWorkflowRef: string;
+  toolingFixWorkflowRepo?: string;
+  codegenFixWorkflowRepo?: string;
+  specFixWorkflowRepo?: string;
 }
 
 function loadDotEnv(cwd: string): void {
@@ -144,9 +152,19 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     );
   }
 
+  const rawLanguage = process.env.SDK_LANGUAGE?.trim();
+  const explicitRepo = process.env.MONITOR_REPO?.trim();
+  const profile = getLanguageProfile(rawLanguage || explicitRepo || "js");
+  const monitorRepo = explicitRepo || profile.defaultMonitorRepo;
+  const rawFixMode = (process.env.FIX_MODE ?? "patch").trim().toLowerCase();
+  const fixMode: FixExecutionMode = rawFixMode === "iterative" ? "iterative" : "patch";
+  const enableDeterministicTriageRules =
+    (process.env.ENABLE_DETERMINISTIC_TRIAGE_RULES ?? "true").toLowerCase() !== "false";
+
   return {
     githubToken: resolveGithubToken(),
-    monitorRepo: (process.env.MONITOR_REPO ?? "Azure/azure-sdk-for-js").trim(),
+    sdkLanguage: profile.language,
+    monitorRepo,
     monitorIntervalMs: Number(process.env.MONITOR_INTERVAL_MS ?? "60000"),
     monitorPrLimit: Number(process.env.MONITOR_PR_LIMIT ?? "20"),
     monitorPrMaxAgeDays: Number(process.env.MONITOR_PR_MAX_AGE_DAYS ?? "7"),
@@ -164,17 +182,25 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     foundryApiKey: process.env.FOUNDRY_API_KEY?.trim() || undefined,
     dryRun,
     postGithubActions,
+    enableDeterministicTriageRules,
+    fixMode,
     enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS ?? "sdk,tooling"),
     escalationMention: (process.env.ESCALATION_MENTION ?? "@MaryGao").trim(),
     toolingEpicIssue: (process.env.TOOLING_EPIC_ISSUE ?? "Azure/azure-sdk-for-js#41193").trim(),
-    toolingIssueLabels: parseLabelList(process.env.TOOLING_ISSUE_LABELS, ["Mgmt"]),
+    toolingIssueLabels: parseLabelList(
+      process.env.TOOLING_ISSUE_LABELS,
+      profile.defaultToolingLabels,
+    ),
     codegenEpicIssue: (process.env.CODEGEN_EPIC_ISSUE ?? "Azure/typespec-azure#6492").trim(),
-    codegenIssueLabels: parseLabelList(process.env.CODEGEN_ISSUE_LABELS, [
-      "emitter:typescript",
-      "external:mgmt",
-    ]),
+    codegenIssueLabels: parseLabelList(
+      process.env.CODEGEN_ISSUE_LABELS,
+      profile.defaultCodegenLabels,
+    ),
     sdkFixWorkflowRepo: process.env.SDK_FIX_WORKFLOW_REPO?.trim() || undefined,
     sdkFixWorkflowFile: (process.env.SDK_FIX_WORKFLOW_FILE ?? "sdk-autofix-draft-pr.yml").trim(),
     sdkFixWorkflowRef: (process.env.SDK_FIX_WORKFLOW_REF ?? "main").trim(),
+    toolingFixWorkflowRepo: process.env.TOOLING_FIX_WORKFLOW_REPO?.trim() || undefined,
+    codegenFixWorkflowRepo: process.env.CODEGEN_FIX_WORKFLOW_REPO?.trim() || undefined,
+    specFixWorkflowRepo: process.env.SPEC_FIX_WORKFLOW_REPO?.trim() || undefined,
   };
 }

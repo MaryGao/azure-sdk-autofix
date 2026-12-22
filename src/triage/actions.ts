@@ -1,5 +1,5 @@
 import { AppConfig } from "../config.js";
-import { buildSdkFixWorkflowAction } from "../fix/runner.js";
+import { buildOwnerFixWorkflowAction } from "../fix/runner.js";
 import { AUTOFIX_COMMENT_MARKER, GitHubClient, parseIssueRef } from "../github.js";
 import {
   FixDispatchResult,
@@ -30,6 +30,8 @@ export type FollowUpConfig = Pick<
   Partial<
     Pick<
       AppConfig,
+      | "sdkLanguage"
+      | "fixMode"
       | "toolingIssueLabels"
       | "codegenEpicIssue"
       | "codegenIssueLabels"
@@ -37,6 +39,9 @@ export type FollowUpConfig = Pick<
       | "sdkFixWorkflowRepo"
       | "sdkFixWorkflowFile"
       | "sdkFixWorkflowRef"
+      | "toolingFixWorkflowRepo"
+      | "codegenFixWorkflowRepo"
+      | "specFixWorkflowRepo"
     >
   >;
 
@@ -290,6 +295,8 @@ export function buildFollowUpActions(
             summary: `Tracked under ${config.toolingEpicIssue}; not directly fixable (canFixDirectly=false) — awaiting manual triage & monitoring for further conclusions (${fixResult.reason}).`,
           }),
         );
+      } else if (config.toolingFixWorkflowRepo || config.sdkFixWorkflowRepo) {
+        actions.push(buildOwnerFixWorkflowAction(finding, triage, config, fixResult));
       } else {
         actions.push(
           PlannedActionSchema.parse({
@@ -374,6 +381,8 @@ export function buildFollowUpActions(
             summary: `Tracked under ${codegenEpic}; not directly fixable (canFixDirectly=false) — awaiting manual triage & monitoring for further conclusions (${fixResult.reason}).`,
           }),
         );
+      } else if (config.codegenFixWorkflowRepo) {
+        actions.push(buildOwnerFixWorkflowAction(finding, triage, config, fixResult));
       } else {
         actions.push(
           PlannedActionSchema.parse({
@@ -415,8 +424,8 @@ export function buildFollowUpActions(
       ];
     }
 
-    if (triage.owner === "sdk") {
-      return [buildSdkFixWorkflowAction(finding, triage, config, fixResult)];
+    if (triage.owner === "sdk" || (triage.owner === "spec" && config.specFixWorkflowRepo)) {
+      return [buildOwnerFixWorkflowAction(finding, triage, config, fixResult)];
     }
 
     return [

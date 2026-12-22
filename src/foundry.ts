@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppConfig } from "./config.js";
-import { PullRequestContext } from "./github.js";
+import {
+  FixLoopInput,
+  FixLoopStepResponse,
+  FixLoopStepResponseSchema,
+} from "./fix/agent-loop.js";
+import { GitHubIssueSummary, PullRequestContext } from "./github.js";
 import {
   FixDispatchResult,
   FixDispatchResultSchema,
@@ -49,6 +54,12 @@ export interface FoundryAgentClient {
     finding: ReviewFinding,
     context: PullRequestContext,
   ): Promise<EvalInvocationResult<TriageResult>>;
+  judgeDuplicateSubIssue?(
+    candidate: GitHubIssueSummary,
+    finding: ReviewFinding,
+    triage: TriageResult,
+  ): Promise<{ isDuplicate: boolean; reason: string }>;
+  runFixLoopStep?(input: FixLoopInput): Promise<FixLoopStepResponse>;
 }
 
 const PROMPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "prompts");
@@ -110,6 +121,18 @@ export class DryRunFoundryAgentClient implements FoundryAgentClient {
       parseError: false,
       metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
     };
+  }
+
+  async judgeDuplicateSubIssue(): Promise<{ isDuplicate: boolean; reason: string }> {
+    return { isDuplicate: false, reason: "Dry-run dedup judge skipped." };
+  }
+
+  async runFixLoopStep(): Promise<FixLoopStepResponse> {
+    return FixLoopStepResponseSchema.parse({
+      done: true,
+      canFixDirectly: false,
+      summary: "DRY_RUN=true; live iterative Fix Agent was not invoked.",
+    });
   }
 }
 
@@ -310,6 +333,7 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         labels: context.pr.labels,
         changedFiles: context.changedFiles.slice(0, 50),
         prBody: context.pr.body.slice(0, 4000),
+        ...(context.triageEvidence ? { triageEvidence: context.triageEvidence } : {}),
       },
     };
   }
@@ -383,6 +407,53 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
       };
     }
+  }
+
+  async judgeDuplicateSubIssue(
+    candidate: GitHubIssueSummary,
+    finding: ReviewFinding,
+    triage: TriageResult,
+  ): Promise<{ isDuplicate: boolean; reason: string }> {
+    const raw = (await this.invokeAgent(this.config.foundryTriageAgentName, {
+      mode: "dedup_equivalence_check",
+      instruction:
+        'Return ONLY JSON {"isDuplicate": true|false, "reason": "<short reason>"} indicating whether the new finding describes the same underlying defect/rule as the existing issue.',
+      existingIssue: {
+        number: candidate.number,
+        title: candidate.title,
+        state: candidate.state,
+        body: candidate.body.slice(0, 1500),
+      },
+      newFinding: {
+        path: finding.path,
+        body: finding.body.slice(0, 1500),
+        verdict: triage.verdict,
+        owner: triage.owner,
+        evidence: triage.evidence,
+        reviewImprovementCandidate: triage.reviewImprovementCandidate,
+      },
+    })) as { isDuplicate?: unknown; reason?: unknown };
+    return {
+      isDuplicate: raw?.isDuplicate === true,
+      reason: typeof raw?.reason === "string" ? raw.reason : "Dedup judge verdict.",
+    };
+  }
+
+  async runFixLoopStep(input: FixLoopInput): Promise<FixLoopStepResponse> {
+    const raw = await this.invokeAgent(this.config.foundryFixAgentName, {
+      mode: "iterative_fix_loop",
+      availableTools: [
+        "read_file(path, startLine?, endLine?)",
+        "search_code(query, subdir?)",
+        "apply_edits(edits[])",
+        "run_validation(preset: build|test|build_and_test|lint|changelog_check, packagePath?)",
+        "get_git_diff()",
+      ],
+      instruction:
+        'Return ONLY JSON matching FixLoopStepResponse: { "done": boolean, "canFixDirectly": boolean, "thought": string, "toolCalls": [...], "summary": string, "prTitle"?: string, "prBody"?: string, "validationPreset"?: "build"|"test"|"build_and_test"|"lint"|"changelog_check", "packagePath"?: string }.',
+      ...input,
+    });
+    return FixLoopStepResponseSchema.parse(raw);
   }
 }
 

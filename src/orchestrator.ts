@@ -13,7 +13,8 @@ import {
 } from "./fix/monitor.js";
 import { FixContextReader, prepareFixContext } from "./fix/runner.js";
 import { FoundryAgentClient } from "./foundry.js";
-import { GitHubClient, isJsMgmtAutoPr, PullRequestSummary } from "./github.js";
+import { GitHubClient, PullRequestSummary } from "./github.js";
+import { getLanguageProfile } from "./languages.js";
 import {
   DefectOwner,
   FixDispatchResult,
@@ -22,9 +23,11 @@ import {
   SpecBreakingChangeCheck,
   TriageResult,
 } from "./schemas.js";
+import { evaluateDeterministicTriageRule } from "./triage/rules.js";
 import { checkSpecBreakingChangeApproval, SpecPrReader } from "./triage/spec-approval.js";
 import { StateStore } from "./state.js";
 import { resolveToolingSubIssue, ToolingSubIssueReader } from "./triage/tooling.js";
+import { enrichTriageContext, TriageToolReader } from "./triage/tools.js";
 
 export interface FailedFinding {
   findingId: string;
@@ -84,13 +87,15 @@ export class PrMonitorOrchestrator {
       Partial<ToolingSubIssueReader> &
       Partial<Pick<SpecPrReader, "listCommitPullRequests">> &
       Partial<IssueMonitorReader> &
+      TriageToolReader &
       FixContextReader,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
   ) {}
 
   async processPr(pr: PullRequestSummary): Promise<PrRunSummary> {
-    if (!isJsMgmtAutoPr(pr)) {
+    const languageProfile = getLanguageProfile(this.config.sdkLanguage ?? this.config.monitorRepo);
+    if (!languageProfile.isMgmtAutoPr(pr)) {
       return {
         prNumber: pr.number,
         prTitle: pr.title,
@@ -156,8 +161,24 @@ export class PrMonitorOrchestrator {
 
     for (const finding of findingsToProcess) {
       try {
-        const triage = await this.foundry.triageFinding(finding, context);
+        const deterministicMatch =
+          this.config.enableDeterministicTriageRules !== false
+            ? evaluateDeterministicTriageRule(finding, context)
+            : undefined;
+        let triage: TriageResult;
+        if (deterministicMatch) {
+          triage = deterministicMatch.result;
+        } else {
+          const enrichedContext = await enrichTriageContext(finding, context, {
+            getFileContent: this.github.getFileContent?.bind(this.github),
+            listPrReviewComments: this.github.listPrReviewComments?.bind(this.github),
+            getPullRequest: this.github.getPullRequest.bind(this.github),
+            listCommitPullRequests: this.github.listCommitPullRequests?.bind(this.github),
+          });
+          triage = await this.foundry.triageFinding(finding, enrichedContext);
+        }
         const followUpContext: FollowUpContext = {};
+        const dedupJudge = this.foundry.judgeDuplicateSubIssue?.bind(this.foundry);
 
         // Read-only dedup lookup BEFORE Fix Agent dispatch: if a known sub-issue already exists,
         // link to it and treat it as not directly fixed for now.
@@ -171,6 +192,8 @@ export class PrMonitorOrchestrator {
             triage,
             this.config.toolingEpicIssue,
             { listSubIssues: this.github.listSubIssues.bind(this.github) },
+            undefined,
+            dedupJudge,
           );
         }
 
@@ -184,6 +207,8 @@ export class PrMonitorOrchestrator {
             triage,
             this.config.codegenEpicIssue,
             { listSubIssues: this.github.listSubIssues.bind(this.github) },
+            undefined,
+            dedupJudge,
           );
         }
 
@@ -227,12 +252,16 @@ export class PrMonitorOrchestrator {
         // Read-only spec-level breaking-change approval check for service_team findings.
         let specApproval: SpecBreakingChangeCheck | undefined;
         if (triage.owner === "service_team") {
-          specApproval = await checkSpecBreakingChangeApproval(pr.body, {
-            getPullRequest: this.github.getPullRequest.bind(this.github),
-            listCommitPullRequests: this.github.listCommitPullRequests
-              ? this.github.listCommitPullRequests.bind(this.github)
-              : async () => [],
-          });
+          specApproval = await checkSpecBreakingChangeApproval(
+            pr.body,
+            {
+              getPullRequest: this.github.getPullRequest.bind(this.github),
+              listCommitPullRequests: this.github.listCommitPullRequests
+                ? this.github.listCommitPullRequests.bind(this.github)
+                : async () => [],
+            },
+            languageProfile.language,
+          );
           followUpContext.specApproval = specApproval;
         }
 
@@ -355,10 +384,31 @@ export class PrMonitorOrchestrator {
     if (!this.github.getIssue || !this.github.listIssueComments) {
       return [];
     }
-    return checkMonitoredIssues(this.state, {
+    const updates = await checkMonitoredIssues(this.state, {
       getIssue: this.github.getIssue.bind(this.github),
       listIssueComments: this.github.listIssueComments.bind(this.github),
     });
+
+    if (this.config.postGithubActions && this.github.createIssueComment) {
+      for (const update of updates) {
+        if (update.decision.prUpdateComment) {
+          try {
+            await this.github.createIssueComment(
+              this.config.monitorRepo,
+              update.record.sourcePrNumber,
+              update.decision.prUpdateComment,
+            );
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            console.error(
+              `[PR #${update.record.sourcePrNumber}] Failed to post monitored-issue update for ${update.record.issueUrl}: ${msg}`,
+            );
+          }
+        }
+      }
+    }
+
+    return updates;
   }
 
   async runSweep(): Promise<PrRunSummary[]> {
