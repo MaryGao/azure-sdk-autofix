@@ -178,9 +178,11 @@ export async function runTriageEval(
 
   for (const model of models) {
     let agentName = defaultAgentName ?? "azure-sdk-autofix-triage";
+    let createdEvalAgent = false;
     if (foundry.registerEvalAgent) {
       const registered = await foundry.registerEvalAgent(model);
       agentName = registered.name;
+      createdEvalAgent = true;
       console.log(
         `\n=== Triage Eval: ${model} (agent=${registered.name} v${registered.version}, ${runs} run(s) × ${cases.length} cases) ===`,
       );
@@ -193,42 +195,51 @@ export async function runTriageEval(
     const metricsList: InvocationMetrics[] = [];
     const failures: string[] = [];
 
-    for (let run = 1; run <= runs; run++) {
-      for (const item of cases) {
-        const context = buildPrContext(item);
-        const evalResult = foundry.evaluateTriage
-          ? await foundry.evaluateTriage(agentName, item.finding, context)
-          : {
-              result: await foundry.triageFinding(item.finding, context),
-              parseError: false,
-              metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
-            };
+    try {
+      for (let run = 1; run <= runs; run++) {
+        for (const item of cases) {
+          const context = buildPrContext(item);
+          const evalResult = foundry.evaluateTriage
+            ? await foundry.evaluateTriage(agentName, item.finding, context)
+            : {
+                result: await foundry.triageFinding(item.finding, context),
+                parseError: false,
+                metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+              };
 
-        metricsList.push(evalResult.metrics);
+          metricsList.push(evalResult.metrics);
 
-        if (!evalResult.result) {
-          if (evalResult.parseError) {
-            parseErrors++;
-          } else {
-            apiErrors++;
+          if (!evalResult.result) {
+            if (evalResult.parseError) {
+              parseErrors++;
+            } else {
+              apiErrors++;
+            }
+            const msg = `[run ${run}] ${item.caseId}: ${evalResult.parseError ? "PARSE_ERROR" : "API_ERROR"} ${evalResult.error ?? ""}`;
+            failures.push(msg);
+            console.log(`  FAIL ${msg}`);
+            continue;
           }
-          const msg = `[run ${run}] ${item.caseId}: ${evalResult.parseError ? "PARSE_ERROR" : "API_ERROR"} ${evalResult.error ?? ""}`;
-          failures.push(msg);
-          console.log(`  FAIL ${msg}`);
-          continue;
-        }
 
-        const scored = scoreTriageCase(item.expected, evalResult.result);
-        if (scored.unsafeAutoDispatch) {
-          unsafeAutoDispatches++;
+          const scored = scoreTriageCase(item.expected, evalResult.result);
+          if (scored.unsafeAutoDispatch) {
+            unsafeAutoDispatches++;
+          }
+          if (scored.ok) {
+            passedCalls++;
+          } else {
+            const msg = `[run ${run}] ${item.caseId}: got (verdict=${evalResult.result.verdict}, owner=${evalResult.result.owner}, esc=${evalResult.result.needsHumanEscalation}) | expected (verdict=${item.expected.verdict}, owner=${item.expected.owner ?? "*"}, esc=${item.expected.needsHumanEscalation})${scored.unsafeAutoDispatch ? " [UNSAFE_AUTO_DISPATCH]" : ""}`;
+            failures.push(msg);
+            console.log(`  FAIL ${msg}`);
+          }
         }
-        if (scored.ok) {
-          passedCalls++;
-        } else {
-          const msg = `[run ${run}] ${item.caseId}: got (verdict=${evalResult.result.verdict}, owner=${evalResult.result.owner}, esc=${evalResult.result.needsHumanEscalation}) | expected (verdict=${item.expected.verdict}, owner=${item.expected.owner ?? "*"}, esc=${item.expected.needsHumanEscalation})${scored.unsafeAutoDispatch ? " [UNSAFE_AUTO_DISPATCH]" : ""}`;
-          failures.push(msg);
-          console.log(`  FAIL ${msg}`);
-        }
+      }
+    } finally {
+      if (createdEvalAgent && foundry.deleteAgent) {
+        await foundry.deleteAgent(agentName).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`  Warning: failed to clean up eval agent "${agentName}": ${msg}`);
+        });
       }
     }
 

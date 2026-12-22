@@ -43,6 +43,7 @@ export interface FoundryAgentClient {
   registerEvalAgent?(
     modelDeployment: string,
   ): Promise<RegisteredAgent>;
+  deleteAgent?(agentName: string): Promise<void>;
   evaluateTriage?(
     agentName: string,
     finding: ReviewFinding,
@@ -94,6 +95,10 @@ export class DryRunFoundryAgentClient implements FoundryAgentClient {
 
   async registerEvalAgent(modelDeployment: string): Promise<RegisteredAgent> {
     return { name: "dry-run-triage-eval", version: "0", model: modelDeployment };
+  }
+
+  async deleteAgent(): Promise<void> {
+    // No-op in dry-run mode.
   }
 
   async evaluateTriage(
@@ -190,6 +195,22 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
       this.triagePrompt,
       modelDeployment,
     );
+  }
+
+  async deleteAgent(agentName: string): Promise<void> {
+    const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
+    const url = `${endpoint}/agents/${encodeURIComponent(agentName)}?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
+    const authHeaders = await this.getAuthHeaders();
+
+    const response = await fetch(url, {
+      method: "DELETE",
+      headers: authHeaders,
+    });
+
+    if (!response.ok && response.status !== 404) {
+      const text = await response.text();
+      throw new Error(`Failed to delete Foundry agent "${agentName}" (${response.status}): ${text}`);
+    }
   }
 
   private async invokeAgentRaw(
