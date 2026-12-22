@@ -1,5 +1,5 @@
-import { GitHubClient, GitHubIssueSummary, parseIssueRef } from "./github.js";
-import { FixDispatchResult, ReviewFinding, TriageResult } from "./schemas.js";
+import { GitHubClient, GitHubIssueSummary, parseIssueRef } from "../github.js";
+import { FixDispatchResult, ReviewFinding, TriageResult } from "../schemas.js";
 
 export type ToolingSubIssueReader = Pick<GitHubClient, "listSubIssues">;
 

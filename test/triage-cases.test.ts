@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildFollowUpActions, executeFollowUpActions } from "../src/actions.js";
+import { buildFollowUpActions, executeFollowUpActions } from "../src/triage/actions.js";
 import { classifyFindingSource, isNoiseComment } from "../src/github.js";
 import { shouldDispatchFix } from "../src/orchestrator.js";
 import {

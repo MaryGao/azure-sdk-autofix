@@ -1,5 +1,5 @@
-import { AppConfig } from "./config.js";
-import { GitHubClient, parseIssueRef } from "./github.js";
+import { AppConfig } from "../config.js";
+import { GitHubClient, parseIssueRef } from "../github.js";
 import {
   FixDispatchResult,
   PlannedAction,
@@ -7,7 +7,7 @@ import {
   ReviewFinding,
   SpecBreakingChangeCheck,
   TriageResult,
-} from "./schemas.js";
+} from "../schemas.js";
 import { buildProposedToolingIssue, ToolingIssueResolution } from "./tooling.js";
 
 export type GitHubActionWriter = Pick<

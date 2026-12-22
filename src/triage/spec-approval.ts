@@ -1,5 +1,5 @@
-import { GitHubClient, PullRequestSummary } from "./github.js";
-import { SpecBreakingChangeCheck, SpecBreakingChangeCheckSchema } from "./schemas.js";
+import { GitHubClient, PullRequestSummary } from "../github.js";
+import { SpecBreakingChangeCheck, SpecBreakingChangeCheckSchema } from "../schemas.js";
 
 export type SpecPrReader = Pick<GitHubClient, "getPullRequest" | "listCommitPullRequests">;
 

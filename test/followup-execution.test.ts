@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildFollowUpActions, executeFollowUpActions } from "../src/actions.js";
+import { buildFollowUpActions, executeFollowUpActions } from "../src/triage/actions.js";
 import { AppConfig } from "../src/config.js";
 import { FoundryAgentClient } from "../src/foundry.js";
 import { GitHubIssueSummary, parseIssueRef, PullRequestSummary } from "../src/github.js";
@@ -12,9 +12,9 @@ import {
   checkSpecBreakingChangeApproval,
   evaluateSpecBreakingChangeApproval,
   extractSpecReference,
-} from "../src/spec-approval.js";
+} from "../src/triage/spec-approval.js";
 import { FileStateStore } from "../src/state.js";
-import { findMatchingSubIssue, resolveToolingSubIssue } from "../src/tooling.js";
+import { findMatchingSubIssue, resolveToolingSubIssue } from "../src/triage/tooling.js";
 
 const tempDirs: string[] = [];
 

@@ -3,7 +3,7 @@ import {
   executeFollowUpActions,
   FollowUpContext,
   GitHubActionWriter,
-} from "./actions.js";
+} from "./triage/actions.js";
 import { AppConfig } from "./config.js";
 import { FoundryAgentClient } from "./foundry.js";
 import { GitHubClient, PullRequestSummary } from "./github.js";
@@ -15,9 +15,9 @@ import {
   SpecBreakingChangeCheck,
   TriageResult,
 } from "./schemas.js";
-import { checkSpecBreakingChangeApproval, SpecPrReader } from "./spec-approval.js";
+import { checkSpecBreakingChangeApproval, SpecPrReader } from "./triage/spec-approval.js";
 import { StateStore } from "./state.js";
-import { resolveToolingSubIssue, ToolingSubIssueReader } from "./tooling.js";
+import { resolveToolingSubIssue, ToolingSubIssueReader } from "./triage/tooling.js";
 
 export interface PrRunSummary {
   prNumber: number;
