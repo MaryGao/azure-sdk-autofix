@@ -103,9 +103,52 @@ export class PrMonitorOrchestrator {
       const triage = await this.foundry.triageFinding(finding, context);
       triaged.push(triage);
 
+      const followUpContext: FollowUpContext = {};
+
+      // Read-only dedup lookup BEFORE Fix Agent dispatch: if a known sub-issue already exists,
+      // link to it and treat it as not directly fixed for now.
+      if (
+        ((triage.verdict === "confirmed_issue" && triage.owner === "tooling") ||
+          triage.verdict === "false_positive") &&
+        this.github.listSubIssues
+      ) {
+        followUpContext.toolingResolution = await resolveToolingSubIssue(
+          finding,
+          triage,
+          this.config.toolingEpicIssue,
+          { listSubIssues: this.github.listSubIssues.bind(this.github) },
+        );
+      }
+
+      if (
+        triage.verdict === "confirmed_issue" &&
+        triage.owner === "codegen" &&
+        this.github.listSubIssues
+      ) {
+        followUpContext.codegenResolution = await resolveToolingSubIssue(
+          finding,
+          triage,
+          this.config.codegenEpicIssue,
+          { listSubIssues: this.github.listSubIssues.bind(this.github) },
+        );
+      }
+
+      const matchedExistingIssue =
+        followUpContext.toolingResolution?.matchedIssue ??
+        followUpContext.codegenResolution?.matchedIssue;
+
       const gate = shouldDispatchFix(triage, this.config.enabledFixOwners);
       let fixResult: FixDispatchResult;
-      if (gate.allowed) {
+      if (matchedExistingIssue) {
+        fixResult = {
+          findingId: finding.findingId,
+          status: "skipped",
+          owner: triage.owner,
+          canFixDirectly: false,
+          linkedIssueUrl: matchedExistingIssue.html_url,
+          reason: `Matched existing known issue ${matchedExistingIssue.html_url} (#${matchedExistingIssue.number}); linking existing issue and skipping direct fix for now.`,
+        };
+      } else if (gate.allowed) {
         const fixContext = await prepareFixContext(finding, triage, context, {
           getFileContent: this.github.getFileContent
             ? this.github.getFileContent.bind(this.github)
@@ -122,38 +165,6 @@ export class PrMonitorOrchestrator {
           owner: triage.owner,
           reason: `${gate.reason}${escalationSuffix}`,
         };
-      }
-
-      const followUpContext: FollowUpContext = {};
-
-      // Read-only dedup lookup for tooling sub-issues (runs in both preview and --apply mode).
-      if (
-        ((triage.verdict === "confirmed_issue" && triage.owner === "tooling") ||
-          triage.verdict === "false_positive") &&
-        this.github.listSubIssues
-      ) {
-        followUpContext.toolingResolution = await resolveToolingSubIssue(
-          finding,
-          triage,
-          this.config.toolingEpicIssue,
-          { listSubIssues: this.github.listSubIssues.bind(this.github) },
-          fixResult,
-        );
-      }
-
-      // Read-only dedup lookup for codegen sub-issues under Azure/typespec-azure#6492.
-      if (
-        triage.verdict === "confirmed_issue" &&
-        triage.owner === "codegen" &&
-        this.github.listSubIssues
-      ) {
-        followUpContext.codegenResolution = await resolveToolingSubIssue(
-          finding,
-          triage,
-          this.config.codegenEpicIssue,
-          { listSubIssues: this.github.listSubIssues.bind(this.github) },
-          fixResult,
-        );
       }
 
       // Read-only spec-level breaking-change approval check for service_team findings.

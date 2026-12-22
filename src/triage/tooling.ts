@@ -77,14 +77,28 @@ export function tokenizeForDedup(text: string): Set<string> {
   return tokens;
 }
 
+function formatReviewSystem(source: ReviewFinding["source"]): {
+  prefix: string;
+  label: string;
+} {
+  if (source === "copilot-code-review") {
+    return { prefix: "[Review Agent - CCR]", label: "Copilot Code Review (CCR)" };
+  }
+  if (source === "agentic-workflow") {
+    return { prefix: "[Review Agent - Agentic Workflow]", label: "Agentic Workflow" };
+  }
+  return { prefix: "[Review Agent]", label: source };
+}
+
 export function buildProposedToolingIssue(
   finding: ReviewFinding,
   triage: TriageResult,
   parentEpic: string,
 ): { title: string; body: string } {
   const isFalsePositive = triage.verdict === "false_positive";
+  const reviewSystem = formatReviewSystem(finding.source);
   const prefix = isFalsePositive
-    ? "[Review Agent]"
+    ? reviewSystem.prefix
     : triage.owner === "codegen"
       ? "[typespec-ts]"
       : "[Tooling]";
@@ -105,6 +119,9 @@ export function buildProposedToolingIssue(
     "## Source Finding",
     `- **PR:** ${finding.prUrl} (#${finding.prNumber})`,
     `- **Finding:** ${finding.url} (\`${finding.findingId}\`, source=\`${finding.source}\`)`,
+    ...(isFalsePositive
+      ? [`- **Review System:** ${reviewSystem.label} (\`${finding.source}\`)`]
+      : []),
     ...(finding.path ? [`- **Path:** \`${finding.path}${finding.line ? `:${finding.line}` : ""}\``] : []),
     `- **Triage verdict:** \`${triage.verdict}\` (owner=\`${triage.owner}\`, confidence=\`${triage.confidence}\`)`,
     "",

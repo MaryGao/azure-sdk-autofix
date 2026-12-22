@@ -14,7 +14,7 @@ import {
   extractSpecReference,
 } from "../src/triage/spec-approval.js";
 import { FileStateStore } from "../src/state.js";
-import { findMatchingSubIssue, resolveToolingSubIssue } from "../src/triage/tooling.js";
+import { buildProposedToolingIssue, findMatchingSubIssue, resolveToolingSubIssue } from "../src/triage/tooling.js";
 
 const tempDirs: string[] = [];
 
@@ -113,7 +113,39 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
     });
   });
 
-  it("matches an existing sub-issue under #41193 and skips duplicate creation in preview and --apply", async () => {
+  it("distinguishes CCR vs Agentic Workflow in proposed Review Agent issue titles and bodies", () => {
+    const ccrIssue = buildProposedToolingIssue(
+      { ...TOOLING_FINDING, source: "copilot-code-review" },
+      {
+        findingId: TOOLING_FINDING.findingId,
+        verdict: "false_positive",
+        confidence: "high",
+        owner: "tooling",
+        evidence: "Routine comment on generated *Context.ts credentials.scopes.",
+        needsHumanEscalation: false,
+      },
+      "Azure/azure-sdk-for-js#41193",
+    );
+    expect(ccrIssue.title).toMatch(/^\[Review Agent - CCR\] /);
+    expect(ccrIssue.body).toContain("Copilot Code Review (CCR)");
+
+    const agenticIssue = buildProposedToolingIssue(
+      { ...TOOLING_FINDING, source: "agentic-workflow" },
+      {
+        findingId: TOOLING_FINDING.findingId,
+        verdict: "false_positive",
+        confidence: "high",
+        owner: "tooling",
+        evidence: "api-version-not-newer flagged beta.1 to beta.2 on same preview api-version.",
+        needsHumanEscalation: false,
+      },
+      "Azure/azure-sdk-for-js#41193",
+    );
+    expect(agenticIssue.title).toMatch(/^\[Review Agent - Agentic Workflow\] /);
+    expect(agenticIssue.body).toContain("Agentic Workflow");
+  });
+
+  it("matches an existing sub-issue under #41193, skips duplicate creation, and skips direct Fix Agent dispatch", async () => {
     const match = findMatchingSubIssue(EXISTING_SUB_ISSUES, TOOLING_FINDING, TOOLING_TRIAGE);
     expect(match.matchedIssue?.number).toBe(41195);
 
@@ -136,8 +168,8 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
       { toolingResolution: resolution },
     );
 
-    // No create_tooling_subissue action when an existing sub-issue matches; replies + hands off to Fix Agent.
-    expect(planned.map((a) => a.kind)).toEqual(["reply_pr_comment", "dispatch_fix_agent"]);
+    // Existing known issue matched: only reply linking existing #41195 (no duplicate issue, no direct Fix Agent dispatch).
+    expect(planned.map((a) => a.kind)).toEqual(["reply_pr_comment"]);
     expect(planned[0].matchedIssueUrl).toBe("https://github.com/Azure/azure-sdk-for-js/issues/41195");
     expect(planned[0].commentBody).toContain("https://github.com/Azure/azure-sdk-for-js/issues/41195");
 
@@ -533,8 +565,12 @@ describe("SDK draft-PR fix execution and preview vs --apply safety", () => {
     expect(github.listSubIssues).toHaveBeenCalledTimes(1);
     expect(github.getPullRequest).toHaveBeenCalledWith("Azure/azure-rest-api-specs", 47000);
 
-    // Fix Agent is invoked for confirmed tooling issue (when enabled), never for service_team.
-    expect(foundry.dispatchFix).toHaveBeenCalledTimes(1);
+    // Existing known sub-issue #41195 matched -> links existing issue and skips direct Fix Agent dispatch.
+    expect(foundry.dispatchFix).not.toHaveBeenCalled();
+    expect(summary.fixes[0].canFixDirectly).toBe(false);
+    expect(summary.fixes[0].linkedIssueUrl).toBe(
+      "https://github.com/Azure/azure-sdk-for-js/issues/41195",
+    );
 
     // Zero GitHub write operations in preview mode.
     expect(github.createIssue).not.toHaveBeenCalled();

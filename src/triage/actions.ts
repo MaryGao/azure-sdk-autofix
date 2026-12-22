@@ -228,8 +228,8 @@ export function buildFollowUpActions(
           finding,
           replyBody,
           matched
-            ? `Matched existing sub-issue #${matched.number} under ${config.toolingEpicIssue}; reply on PR #${finding.prNumber} linking ${existingIssueUrl}.`
-            : `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking ${existingIssueUrl}.`,
+            ? `Matched existing known sub-issue #${matched.number} under ${config.toolingEpicIssue}; reply on PR #${finding.prNumber} linking ${existingIssueUrl} (skipping direct fix for now).`
+            : `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking ${existingIssueUrl} (skipping direct fix for now).`,
           {
             matchedIssueUrl: existingIssueUrl,
             issueTitle: matched?.title,
@@ -237,39 +237,40 @@ export function buildFollowUpActions(
           },
         ),
       );
-    } else {
-      const proposed = context?.toolingResolution
-        ? {
-            title: context.toolingResolution.proposedTitle,
-            body: context.toolingResolution.proposedBody,
-          }
-        : buildProposedToolingIssue(finding, triage, config.toolingEpicIssue);
-      const placeholder = buildNewSubIssuePlaceholder(config.toolingEpicIssue);
-
-      actions.push(
-        PlannedActionSchema.parse({
-          kind: "create_tooling_subissue",
-          executed: false,
-          targetUrl: finding.url,
-          parentEpic: config.toolingEpicIssue,
-          issueTitle: proposed.title,
-          issueBody: proposed.body,
-          summary: `Create new tooling sub-issue under ${config.toolingEpicIssue}: "${proposed.title}".`,
-        }),
-      );
-
-      const replyBody = fixResult?.prReplyComment
-        ? `${fixResult.prReplyComment} (tracked in ${placeholder})`
-        : `Confirmed as a tooling issue (tracked in ${placeholder}): ${triage.evidence}`;
-      actions.push(
-        buildCommentAction(
-          finding,
-          replyBody,
-          `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking the new sub-issue under ${config.toolingEpicIssue}.`,
-          { parentEpic: config.toolingEpicIssue },
-        ),
-      );
+      return actions;
     }
+
+    const proposed = context?.toolingResolution
+      ? {
+          title: context.toolingResolution.proposedTitle,
+          body: context.toolingResolution.proposedBody,
+        }
+      : buildProposedToolingIssue(finding, triage, config.toolingEpicIssue);
+    const placeholder = buildNewSubIssuePlaceholder(config.toolingEpicIssue);
+
+    actions.push(
+      PlannedActionSchema.parse({
+        kind: "create_tooling_subissue",
+        executed: false,
+        targetUrl: finding.url,
+        parentEpic: config.toolingEpicIssue,
+        issueTitle: proposed.title,
+        issueBody: proposed.body,
+        summary: `Create new tooling sub-issue under ${config.toolingEpicIssue}: "${proposed.title}".`,
+      }),
+    );
+
+    const replyBody = fixResult?.prReplyComment
+      ? `${fixResult.prReplyComment} (tracked in ${placeholder})`
+      : `Confirmed as a tooling issue (tracked in ${placeholder}): ${triage.evidence}`;
+    actions.push(
+      buildCommentAction(
+        finding,
+        replyBody,
+        `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking the new sub-issue under ${config.toolingEpicIssue}.`,
+        { parentEpic: config.toolingEpicIssue },
+      ),
+    );
 
     if (config.enabledFixOwners.has("tooling")) {
       if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
@@ -312,28 +313,43 @@ export function buildFollowUpActions(
           parentEpic: codegenEpic,
           matchedIssueUrl: matched.html_url,
           issueTitle: matched.title,
-          summary: `Matched existing codegen sub-issue #${matched.number} under ${codegenEpic} (${matched.html_url}); no duplicate issue needed.`,
+          summary: `Matched existing known codegen sub-issue #${matched.number} under ${codegenEpic} (${matched.html_url}); linking existing issue and skipping direct fix for now.`,
         }),
       );
-    } else if (!existingIssueUrl) {
-      const proposed = context?.codegenResolution
-        ? {
-            title: context.codegenResolution.proposedTitle,
-            body: context.codegenResolution.proposedBody,
-          }
-        : buildProposedToolingIssue(finding, triage, codegenEpic);
+      return actions;
+    }
+
+    if (existingIssueUrl) {
       actions.push(
         PlannedActionSchema.parse({
           kind: "create_codegen_subissue",
           executed: false,
           targetUrl: finding.url,
           parentEpic: codegenEpic,
-          issueTitle: proposed.title,
-          issueBody: proposed.body,
-          summary: `Create new codegen sub-issue under ${codegenEpic}: "${proposed.title}".`,
+          matchedIssueUrl: existingIssueUrl,
+          summary: `Linked existing known codegen issue ${existingIssueUrl}; skipping direct fix for now.`,
         }),
       );
+      return actions;
     }
+
+    const proposed = context?.codegenResolution
+      ? {
+          title: context.codegenResolution.proposedTitle,
+          body: context.codegenResolution.proposedBody,
+        }
+      : buildProposedToolingIssue(finding, triage, codegenEpic);
+    actions.push(
+      PlannedActionSchema.parse({
+        kind: "create_codegen_subissue",
+        executed: false,
+        targetUrl: finding.url,
+        parentEpic: codegenEpic,
+        issueTitle: proposed.title,
+        issueBody: proposed.body,
+        summary: `Create new codegen sub-issue under ${codegenEpic}: "${proposed.title}".`,
+      }),
+    );
 
     if (config.enabledFixOwners.has("codegen")) {
       if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
