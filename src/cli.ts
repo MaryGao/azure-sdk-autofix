@@ -1,19 +1,35 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.js";
+import {
+  formatEvalTable,
+  GoldenFixCase,
+  GoldenTriageCase,
+  runFixEval,
+  runTriageEval,
+} from "./eval.js";
 import { createFoundryClient } from "./foundry.js";
 import { GitHubClient } from "./github.js";
 import { formatSummary, PrMonitorOrchestrator } from "./orchestrator.js";
-import { DefectOwner, ReviewFinding, TriageVerdictSchema } from "./schemas.js";
 import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
-  npm run dev -- setup-agents              Register Triage and Fix agents in Microsoft Foundry
-  npm run dev -- eval                      Evaluate live Foundry Triage Agent against golden test cases
-  npm run dev -- pr <prNumber> [--apply]   Collect, triage, and show action summary (--apply posts to GitHub)
-  npm run dev -- monitor --once [--apply]  Run one sweep across open JS AutoPRs
-  npm run dev -- monitor [--apply]         Run the continuous long-running PR monitor`);
+  npm run dev -- setup-agents                                  Register Triage and Fix agents in Microsoft Foundry
+  npm run dev -- eval [--fix] [--models m1,m2] [--runs N]      Evaluate live Foundry agent(s) against golden cases
+  npm run dev -- pr <prNumber> [--apply]                       Collect, triage, and show action summary (--apply posts to GitHub)
+  npm run dev -- monitor --once [--apply]                      Run one sweep across open JS AutoPRs
+  npm run dev -- monitor [--apply]                             Run the continuous long-running PR monitor`);
+}
+
+function getFlagValue(args: string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  if (index >= 0 && index + 1 < args.length) {
+    return args[index + 1];
+  }
+  const prefix = `${flag}=`;
+  const inline = args.find((arg) => arg.startsWith(prefix));
+  return inline ? inline.slice(prefix.length) : undefined;
 }
 
 async function main(): Promise<void> {
@@ -32,55 +48,59 @@ async function main(): Promise<void> {
   if (command === "setup-agents") {
     const registered = await foundry.setupAgents();
     for (const agent of registered) {
-      console.log(`Registered Foundry agent: ${agent.name} (version ${agent.version})`);
+      console.log(
+        `Registered Foundry agent: ${agent.name} (version ${agent.version}, model ${agent.model})`,
+      );
     }
     return;
   }
 
   if (command === "eval") {
-    const fixturePath = path.resolve(process.cwd(), "test/fixtures/triage-cases.json");
-    const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as Array<{
-      caseId: string;
-      prNumber: number;
-      prTitle: string;
-      prUrl: string;
-      headSha: string;
-      finding: ReviewFinding;
-      expected: {
-        verdict: ReturnType<typeof TriageVerdictSchema.parse>;
-        owner?: DefectOwner;
-        needsHumanEscalation: boolean;
-      };
-    }>;
-
-    let passed = 0;
-    for (const item of cases) {
-      const result = await foundry.triageFinding(item.finding, {
-        pr: {
-          number: item.prNumber,
-          title: item.prTitle,
-          url: item.prUrl,
-          headSha: item.headSha,
-          author: "azure-sdk-automation[bot]",
-          labels: ["Mgmt"],
-          body: "",
-        },
-        changedFiles: item.finding.path ? [item.finding.path] : [],
-      });
-
-      const verdictOk = result.verdict === item.expected.verdict;
-      const ownerOk = item.expected.owner ? result.owner === item.expected.owner : true;
-      const escalationOk = result.needsHumanEscalation === item.expected.needsHumanEscalation;
-      const ok = verdictOk && ownerOk && escalationOk;
-      if (ok) {
-        passed++;
-      }
-      console.log(
-        `${ok ? "PASS" : "FAIL"} ${item.caseId}: got (verdict=${result.verdict}, owner=${result.owner}, esc=${result.needsHumanEscalation}) | expected (verdict=${item.expected.verdict}, owner=${item.expected.owner ?? "*"}, esc=${item.expected.needsHumanEscalation})`,
-      );
+    const isFix = args.includes("--fix");
+    const runsRaw = getFlagValue(args, "--runs");
+    const runs = runsRaw ? Number(runsRaw) : 1;
+    if (!Number.isInteger(runs) || runs <= 0) {
+      throw new Error(`Expected positive integer for --runs, got "${runsRaw}".`);
     }
-    console.log(`\nLive Foundry eval score: ${passed}/${cases.length}`);
-    if (passed < cases.length) {
+    const modelsRaw = getFlagValue(args, "--models") ?? getFlagValue(args, "--model");
+    const defaultModel = isFix
+      ? config.foundryFixModelDeployment
+      : config.foundryTriageModelDeployment;
+    const models = modelsRaw
+      ? modelsRaw
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [defaultModel];
+
+    if (isFix) {
+      const fixturePath = path.resolve(process.cwd(), "test/fixtures/fix-cases.json");
+      const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as GoldenFixCase[];
+      const summaries = await runFixEval(
+        foundry,
+        cases,
+        models,
+        runs,
+        config.foundryFixAgentName,
+      );
+      console.log("\n" + formatEvalTable(summaries, "fix"));
+      if (summaries.some((s) => s.passedCalls < s.totalCalls)) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    const fixturePath = path.resolve(process.cwd(), "test/fixtures/triage-cases.json");
+    const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as GoldenTriageCase[];
+    const summaries = await runTriageEval(
+      foundry,
+      cases,
+      models,
+      runs,
+      config.foundryTriageAgentName,
+    );
+    console.log("\n" + formatEvalTable(summaries, "triage"));
+    if (summaries.some((s) => s.passedCalls < s.totalCalls)) {
       process.exitCode = 1;
     }
     return;

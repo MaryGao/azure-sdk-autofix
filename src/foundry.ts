@@ -12,14 +12,49 @@ import {
   TriageResultSchema,
 } from "./schemas.js";
 
+export interface InvocationMetrics {
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
+export interface EvalInvocationResult<T> {
+  result?: T;
+  error?: string;
+  parseError: boolean;
+  metrics: InvocationMetrics;
+}
+
+export interface RegisteredAgent {
+  name: string;
+  version: string;
+  model: string;
+}
+
 export interface FoundryAgentClient {
-  setupAgents(): Promise<Array<{ name: string; version: string }>>;
+  setupAgents(): Promise<RegisteredAgent[]>;
   triageFinding(finding: ReviewFinding, context: PullRequestContext): Promise<TriageResult>;
   dispatchFix(
     finding: ReviewFinding,
     triage: TriageResult,
     context: PullRequestContext,
   ): Promise<FixDispatchResult>;
+  registerEvalAgent?(
+    kind: "triage" | "fix",
+    modelDeployment: string,
+  ): Promise<RegisteredAgent>;
+  evaluateTriage?(
+    agentName: string,
+    finding: ReviewFinding,
+    context: PullRequestContext,
+  ): Promise<EvalInvocationResult<TriageResult>>;
+  evaluateFix?(
+    agentName: string,
+    finding: ReviewFinding,
+    triage: TriageResult,
+    context: PullRequestContext,
+  ): Promise<EvalInvocationResult<FixDispatchResult>>;
 }
 
 const PROMPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "prompts");
@@ -36,10 +71,10 @@ function extractJsonObject(text: string): unknown {
 }
 
 export class DryRunFoundryAgentClient implements FoundryAgentClient {
-  async setupAgents(): Promise<Array<{ name: string; version: string }>> {
+  async setupAgents(): Promise<RegisteredAgent[]> {
     return [
-      { name: "dry-run-triage", version: "0" },
-      { name: "dry-run-fix", version: "0" },
+      { name: "dry-run-triage", version: "0", model: "dry-run" },
+      { name: "dry-run-fix", version: "0", model: "dry-run" },
     ];
   }
 
@@ -62,6 +97,36 @@ export class DryRunFoundryAgentClient implements FoundryAgentClient {
       owner: triage.owner,
       reason: `Dry-run fix dispatch skipped for owner=${triage.owner}.`,
     });
+  }
+
+  async registerEvalAgent(
+    kind: "triage" | "fix",
+    modelDeployment: string,
+  ): Promise<RegisteredAgent> {
+    return { name: `dry-run-${kind}-eval`, version: "0", model: modelDeployment };
+  }
+
+  async evaluateTriage(
+    _agentName: string,
+    finding: ReviewFinding,
+  ): Promise<EvalInvocationResult<TriageResult>> {
+    return {
+      result: await this.triageFinding(finding),
+      parseError: false,
+      metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+    };
+  }
+
+  async evaluateFix(
+    _agentName: string,
+    finding: ReviewFinding,
+    triage: TriageResult,
+  ): Promise<EvalInvocationResult<FixDispatchResult>> {
+    return {
+      result: await this.dispatchFix(finding, triage),
+      parseError: false,
+      metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+    };
   }
 }
 
@@ -87,7 +152,8 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     agentName: string,
     description: string,
     instructions: string,
-  ): Promise<{ name: string; version: string }> {
+    modelDeployment: string,
+  ): Promise<RegisteredAgent> {
     const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
     const url = `${endpoint}/agents/${encodeURIComponent(agentName)}/versions?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
     const authHeaders = await this.getAuthHeaders();
@@ -102,7 +168,7 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         description,
         definition: {
           kind: "prompt",
-          model: this.config.foundryModelDeployment,
+          model: modelDeployment,
           instructions,
         },
       }),
@@ -117,28 +183,53 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     return {
       name: body.name ?? agentName,
       version: String(body.version ?? "1"),
+      model: modelDeployment,
     };
   }
 
-  async setupAgents(): Promise<Array<{ name: string; version: string }>> {
+  async setupAgents(): Promise<RegisteredAgent[]> {
     const triage = await this.createAgentVersion(
       this.config.foundryTriageAgentName,
       "Triages Azure SDK AutoPR review comments into structured verdicts and owning sources.",
       this.triagePrompt,
+      this.config.foundryTriageModelDeployment,
     );
     const fix = await this.createAgentVersion(
       this.config.foundryFixAgentName,
       "Prepares bounded draft fix plans for confirmed Azure SDK AutoPR findings.",
       this.fixPrompt,
+      this.config.foundryFixModelDeployment,
     );
     return [triage, fix];
   }
 
-  private async invokeAgent(agentName: string, payload: unknown): Promise<unknown> {
+  async registerEvalAgent(
+    kind: "triage" | "fix",
+    modelDeployment: string,
+  ): Promise<RegisteredAgent> {
+    const baseName =
+      kind === "triage"
+        ? this.config.foundryTriageAgentName
+        : this.config.foundryFixAgentName;
+    const sanitized = modelDeployment.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+    const evalAgentName = `${baseName}-eval-${sanitized}`;
+    const description =
+      kind === "triage"
+        ? `Eval Triage agent (${modelDeployment})`
+        : `Eval Fix agent (${modelDeployment})`;
+    const instructions = kind === "triage" ? this.triagePrompt : this.fixPrompt;
+    return this.createAgentVersion(evalAgentName, description, instructions, modelDeployment);
+  }
+
+  private async invokeAgentRaw(
+    agentName: string,
+    payload: unknown,
+  ): Promise<{ outputText: string; metrics: InvocationMetrics }> {
     const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
     const url = `${endpoint}/openai/responses?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
     const authHeaders = await this.getAuthHeaders();
 
+    const startedAt = performance.now();
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -153,6 +244,7 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         input: JSON.stringify(payload, null, 2),
       }),
     });
+    const latencyMs = Math.round(performance.now() - startedAt);
 
     if (!response.ok) {
       const text = await response.text();
@@ -162,6 +254,11 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     const body = (await response.json()) as {
       output_text?: string;
       output?: Array<{ content?: Array<{ text?: string }> }>;
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        input_tokens_details?: { cached_tokens?: number };
+      };
     };
 
     const outputText =
@@ -176,11 +273,24 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
       throw new Error(`Foundry agent "${agentName}" returned an empty response.`);
     }
 
+    return {
+      outputText,
+      metrics: {
+        latencyMs,
+        inputTokens: body.usage?.input_tokens ?? 0,
+        outputTokens: body.usage?.output_tokens ?? 0,
+        cachedTokens: body.usage?.input_tokens_details?.cached_tokens ?? 0,
+      },
+    };
+  }
+
+  private async invokeAgent(agentName: string, payload: unknown): Promise<unknown> {
+    const { outputText } = await this.invokeAgentRaw(agentName, payload);
     return extractJsonObject(outputText);
   }
 
-  async triageFinding(finding: ReviewFinding, context: PullRequestContext): Promise<TriageResult> {
-    const raw = await this.invokeAgent(this.config.foundryTriageAgentName, {
+  private buildTriagePayload(finding: ReviewFinding, context: PullRequestContext): unknown {
+    return {
       finding,
       prContext: {
         number: context.pr.number,
@@ -190,16 +300,15 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         changedFiles: context.changedFiles.slice(0, 50),
         prBody: context.pr.body.slice(0, 4000),
       },
-    });
-    return TriageResultSchema.parse(raw);
+    };
   }
 
-  async dispatchFix(
+  private buildFixPayload(
     finding: ReviewFinding,
     triage: TriageResult,
     context: PullRequestContext,
-  ): Promise<FixDispatchResult> {
-    const raw = await this.invokeAgent(this.config.foundryFixAgentName, {
+  ): unknown {
+    return {
       finding,
       triage,
       prContext: {
@@ -208,8 +317,86 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         url: context.pr.url,
         changedFiles: context.changedFiles.slice(0, 50),
       },
-    });
+    };
+  }
+
+  async triageFinding(finding: ReviewFinding, context: PullRequestContext): Promise<TriageResult> {
+    const raw = await this.invokeAgent(
+      this.config.foundryTriageAgentName,
+      this.buildTriagePayload(finding, context),
+    );
+    return TriageResultSchema.parse(raw);
+  }
+
+  async dispatchFix(
+    finding: ReviewFinding,
+    triage: TriageResult,
+    context: PullRequestContext,
+  ): Promise<FixDispatchResult> {
+    const raw = await this.invokeAgent(
+      this.config.foundryFixAgentName,
+      this.buildFixPayload(finding, triage, context),
+    );
     return FixDispatchResultSchema.parse(raw);
+  }
+
+  async evaluateTriage(
+    agentName: string,
+    finding: ReviewFinding,
+    context: PullRequestContext,
+  ): Promise<EvalInvocationResult<TriageResult>> {
+    try {
+      const { outputText, metrics } = await this.invokeAgentRaw(
+        agentName,
+        this.buildTriagePayload(finding, context),
+      );
+      try {
+        const parsed = TriageResultSchema.parse(extractJsonObject(outputText));
+        return { result: parsed, parseError: false, metrics };
+      } catch (parseErr) {
+        return {
+          error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          parseError: true,
+          metrics,
+        };
+      }
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : String(err),
+        parseError: false,
+        metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+      };
+    }
+  }
+
+  async evaluateFix(
+    agentName: string,
+    finding: ReviewFinding,
+    triage: TriageResult,
+    context: PullRequestContext,
+  ): Promise<EvalInvocationResult<FixDispatchResult>> {
+    try {
+      const { outputText, metrics } = await this.invokeAgentRaw(
+        agentName,
+        this.buildFixPayload(finding, triage, context),
+      );
+      try {
+        const parsed = FixDispatchResultSchema.parse(extractJsonObject(outputText));
+        return { result: parsed, parseError: false, metrics };
+      } catch (parseErr) {
+        return {
+          error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          parseError: true,
+          metrics,
+        };
+      }
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : String(err),
+        parseError: false,
+        metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+      };
+    }
   }
 }
 

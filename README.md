@@ -40,13 +40,20 @@ Requires [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-win
 
 This deploys a Microsoft Foundry account (`AIServices`, `disableLocalAuth: true`), project, `gpt-4.1` model deployment, grants your signed-in user the `Azure AI User` role, and writes `FOUNDRY_PROJECT_ENDPOINT` + `DRY_RUN=false` to `.env`.
 
-Then register the Triage and Fix agents in Microsoft Foundry:
+Then register the Triage (`FOUNDRY_TRIAGE_MODEL_DEPLOYMENT`, default `gpt-4.1`) and Fix (`FOUNDRY_FIX_MODEL_DEPLOYMENT`, default `gpt-5.3-codex`) agents in Microsoft Foundry:
 
 ```powershell
 npm run dev -- setup-agents
 ```
 
-### 4. Run the continuous long-running monitor
+### 4. Benchmark candidate models against golden cases
+
+```powershell
+npm run dev -- eval --models gpt-4.1,gpt-4.1-mini,gpt-5-mini,gpt-5.4-mini --runs 3
+npm run dev -- eval --fix --models gpt-4.1,gpt-5.3-codex,gpt-5.4 --runs 2
+```
+
+### 5. Run the continuous long-running monitor
 
 ```bash
 cp .env.example .env

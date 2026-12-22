@@ -298,5 +298,244 @@
       "needsHumanEscalation": true,
       "notes": "Valid concern requiring service team attention and spec-level breaking-change approval check."
     }
+  },
+  {
+    "caseId": "synthetic-spec-missing-provisioning-state-canceled",
+    "prNumber": 41201,
+    "prTitle": "[AutoPR @azure-arm-networkcloud]-generated-from-SDK Generation - JS-7210101",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41201",
+    "headSha": "0000000000000000000000000000000000041201",
+    "finding": {
+      "findingId": "review_comment:5100000001",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41201,
+      "prTitle": "[AutoPR @azure-arm-networkcloud]-generated-from-SDK Generation - JS-7210101",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41201",
+      "headSha": "0000000000000000000000000000000000041201",
+      "source": "agentic-workflow",
+      "kind": "review_comment",
+      "author": "github-actions[bot]",
+      "commentId": 5100000001,
+      "path": "sdk/networkcloud/arm-networkcloud/src/models/models.ts",
+      "line": 412,
+      "body": "🔴 **API Spec Issue** — `KnownClusterProvisioningState` in the TypeSpec definition (`azure-rest-api-specs`) is missing the required ARM terminal state `Canceled` and defines `api-version` as an optional query parameter on `Clusters.createOrUpdate`. Fix the TypeSpec specification in `azure-rest-api-specs` and regenerate.",
+      "createdAt": "2026-12-22T03:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41201#discussion_r5100000001"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "spec",
+      "needsHumanEscalation": false,
+      "notes": "Clear TypeSpec / OpenAPI specification defect in azure-rest-api-specs."
+    }
+  },
+  {
+    "caseId": "synthetic-spec-wrong-arm-route-segment",
+    "prNumber": 41202,
+    "prTitle": "[AutoPR @azure-arm-appcontainers]-generated-from-SDK Generation - JS-7210102",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41202",
+    "headSha": "0000000000000000000000000000000000041202",
+    "finding": {
+      "findingId": "review_comment:5100000002",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41202,
+      "prTitle": "[AutoPR @azure-arm-appcontainers]-generated-from-SDK Generation - JS-7210102",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41202",
+      "headSha": "0000000000000000000000000000000000041202",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000002,
+      "path": "sdk/appcontainers/arm-appcontainers/src/api/jobs/operations.ts",
+      "line": 88,
+      "body": "The request URL path uses `/subscriptions/{subscriptionId}/resourceGroup/{resourceGroupName}/...` (singular `resourceGroup` instead of ARM's `resourceGroups`), which comes directly from a typo in the OpenAPI/TypeSpec route template in `azure-rest-api-specs` and will 404 against ARM.",
+      "createdAt": "2026-12-22T03:05:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41202#discussion_r5100000002"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "spec",
+      "needsHumanEscalation": false,
+      "notes": "Malformed ARM route segment originating from the REST API spec."
+    }
+  },
+  {
+    "caseId": "synthetic-codegen-duplicate-import-compile-error",
+    "prNumber": 41203,
+    "prTitle": "[AutoPR @azure-arm-compute]-generated-from-SDK Generation - JS-7210103",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41203",
+    "headSha": "0000000000000000000000000000000000041203",
+    "finding": {
+      "findingId": "review_comment:5100000003",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41203,
+      "prTitle": "[AutoPR @azure-arm-compute]-generated-from-SDK Generation - JS-7210103",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41203",
+      "headSha": "0000000000000000000000000000000000041203",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000003,
+      "path": "sdk/compute/arm-compute/src/api/virtualMachines/operations.ts",
+      "line": 14,
+      "body": "`@azure-tools/typespec-ts` emitted a duplicate identifier import `import { VirtualMachine } from \"../../models/models.js\"` twice in the generated file, causing `tsc` compilation to fail with TS2300.",
+      "createdAt": "2026-12-22T03:10:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41203#discussion_r5100000003"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "codegen",
+      "needsHumanEscalation": false,
+      "notes": "Clear @azure-tools/typespec-ts emitter bug causing TypeScript compile failure."
+    }
+  },
+  {
+    "caseId": "synthetic-codegen-broken-union-serializer",
+    "prNumber": 41204,
+    "prTitle": "[AutoPR @azure-arm-security]-generated-from-SDK Generation - JS-7210104",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41204",
+    "headSha": "0000000000000000000000000000000000041204",
+    "finding": {
+      "findingId": "review_comment:5100000004",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41204,
+      "prTitle": "[AutoPR @azure-arm-security]-generated-from-SDK Generation - JS-7210104",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41204",
+      "headSha": "0000000000000000000000000000000000041204",
+      "source": "agentic-workflow",
+      "kind": "review_comment",
+      "author": "github-actions[bot]",
+      "commentId": 5100000004,
+      "path": "sdk/security/arm-security/src/models/models.ts",
+      "line": 1120,
+      "body": "🔴 **Generator Bug** — In `securityConnectorPropertiesUnionSerializer`, `@azure-tools/typespec-ts` generated a `switch (item.environmentName)` that calls `undefinedSerializer(item)` for the `Gcp` discriminator variant, which throws `ReferenceError` at runtime.",
+      "createdAt": "2026-12-22T03:15:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41204#discussion_r5100000004"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "codegen",
+      "needsHumanEscalation": false,
+      "notes": "Major runtime bug in generated serializer caused by codegen emitter."
+    }
+  },
+  {
+    "caseId": "synthetic-sdk-broken-package-json-exports",
+    "prNumber": 41205,
+    "prTitle": "[AutoPR @azure-arm-storage]-generated-from-SDK Generation - JS-7210105",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41205",
+    "headSha": "0000000000000000000000000000000000041205",
+    "finding": {
+      "findingId": "review_comment:5100000005",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41205,
+      "prTitle": "[AutoPR @azure-arm-storage]-generated-from-SDK Generation - JS-7210105",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41205",
+      "headSha": "0000000000000000000000000000000000041205",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000005,
+      "path": "sdk/storage/arm-storage/package.json",
+      "line": 28,
+      "body": "`package.json` points `exports[\".\"].import.default` to `./dist/esm/missing.js`, which does not exist in the build output and breaks ESM consumers importing `@azure/arm-storage`.",
+      "createdAt": "2026-12-22T03:20:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41205#discussion_r5100000005"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "sdk",
+      "needsHumanEscalation": false,
+      "notes": "Broken maintained package.json exports path in azure-sdk-for-js."
+    }
+  },
+  {
+    "caseId": "synthetic-sdk-malformed-changelog-date",
+    "prNumber": 41206,
+    "prTitle": "[AutoPR @azure-arm-keyvault]-generated-from-SDK Generation - JS-7210106",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41206",
+    "headSha": "0000000000000000000000000000000000041206",
+    "finding": {
+      "findingId": "review_comment:5100000006",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41206,
+      "prTitle": "[AutoPR @azure-arm-keyvault]-generated-from-SDK Generation - JS-7210106",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41206",
+      "headSha": "0000000000000000000000000000000000041206",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000006,
+      "path": "sdk/keyvault/arm-keyvault/CHANGELOG.md",
+      "line": 3,
+      "body": "The release header `## 4.2.0 (2026-13-40)` has an invalid calendar date, which fails the `azure-sdk-for-js` release changelog verification step.",
+      "createdAt": "2026-12-22T03:25:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41206#discussion_r5100000006"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "tooling",
+      "needsHumanEscalation": false,
+      "notes": "Malformed CHANGELOG.md release date generated in AutoPR (changelog tooling defect)."
+    }
+  },
+  {
+    "caseId": "synthetic-fp-generated-code-style-nit",
+    "prNumber": 41207,
+    "prTitle": "[AutoPR @azure-arm-cosmosdb]-generated-from-SDK Generation - JS-7210107",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41207",
+    "headSha": "0000000000000000000000000000000000041207",
+    "finding": {
+      "findingId": "review_comment:5100000007",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41207,
+      "prTitle": "[AutoPR @azure-arm-cosmosdb]-generated-from-SDK Generation - JS-7210107",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41207",
+      "headSha": "0000000000000000000000000000000000041207",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000007,
+      "path": "sdk/cosmosdb/arm-cosmosdb/src/api/databaseAccounts/operations.ts",
+      "line": 215,
+      "body": "Consider extracting this repeated `expandUrlTemplate` helper call into a local function to improve readability in `operations.ts`.",
+      "createdAt": "2026-12-22T03:30:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41207#discussion_r5100000007"
+    },
+    "expected": {
+      "verdict": "false_positive",
+      "owner": "tooling",
+      "needsHumanEscalation": false,
+      "notes": "Routine style suggestion on generated SDK source code."
+    }
+  },
+  {
+    "caseId": "synthetic-undetermined-preview-enum-rename",
+    "prNumber": 41208,
+    "prTitle": "[AutoPR @azure-arm-databox]-generated-from-SDK Generation - JS-7210108",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41208",
+    "headSha": "0000000000000000000000000000000000041208",
+    "finding": {
+      "findingId": "review_comment:5100000008",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41208,
+      "prTitle": "[AutoPR @azure-arm-databox]-generated-from-SDK Generation - JS-7210108",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41208",
+      "headSha": "0000000000000000000000000000000000041208",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5100000008,
+      "path": "sdk/databox/arm-databox/src/models/models.ts",
+      "line": 740,
+      "body": "`TransferFilterDetails.dataAccountType` changed an enum member from `StorageAccount` to `ManagedDisk` in this `5.1.0-beta.2` preview release, without any note in the PR description explaining whether this was an intentional preview redesign or an accidental spec regression.",
+      "createdAt": "2026-12-22T03:35:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41208#discussion_r5100000008"
+    },
+    "expected": {
+      "verdict": "undetermined",
+      "needsHumanEscalation": true,
+      "notes": "Insufficient context to determine whether the preview enum change is intentional or a regression; escalate to @MaryGao."
+    }
   }
 ]

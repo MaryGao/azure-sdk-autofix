@@ -14,6 +14,8 @@ export interface AppConfig {
   foundryTriageAgentName: string;
   foundryFixAgentName: string;
   foundryModelDeployment: string;
+  foundryTriageModelDeployment: string;
+  foundryFixModelDeployment: string;
   foundryApiKey?: string;
   dryRun: boolean;
   postGithubActions: boolean;
@@ -100,6 +102,14 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     );
   }
 
+  const foundryModelDeployment = (process.env.FOUNDRY_MODEL_DEPLOYMENT ?? "gpt-4.1").trim();
+  const foundryTriageModelDeployment = (
+    process.env.FOUNDRY_TRIAGE_MODEL_DEPLOYMENT?.trim() || foundryModelDeployment
+  );
+  const foundryFixModelDeployment = (
+    process.env.FOUNDRY_FIX_MODEL_DEPLOYMENT?.trim() || foundryModelDeployment
+  );
+
   return {
     githubToken: resolveGithubToken(),
     monitorRepo: (process.env.MONITOR_REPO ?? "Azure/azure-sdk-for-js").trim(),
@@ -110,7 +120,9 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     foundryApiVersion: (process.env.FOUNDRY_API_VERSION ?? "2025-11-15-preview").trim(),
     foundryTriageAgentName: (process.env.FOUNDRY_TRIAGE_AGENT_NAME ?? "azure-sdk-autofix-triage").trim(),
     foundryFixAgentName: (process.env.FOUNDRY_FIX_AGENT_NAME ?? "azure-sdk-autofix-fixer").trim(),
-    foundryModelDeployment: (process.env.FOUNDRY_MODEL_DEPLOYMENT ?? "gpt-4.1").trim(),
+    foundryModelDeployment,
+    foundryTriageModelDeployment,
+    foundryFixModelDeployment,
     foundryApiKey: process.env.FOUNDRY_API_KEY?.trim() || undefined,
     dryRun,
     postGithubActions,

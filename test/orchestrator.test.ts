@@ -37,6 +37,8 @@ function makeConfig(stateFile: string): AppConfig {
     foundryTriageAgentName: "triage",
     foundryFixAgentName: "fix",
     foundryModelDeployment: "gpt-4.1",
+    foundryTriageModelDeployment: "gpt-4.1",
+    foundryFixModelDeployment: "gpt-4.1",
     dryRun: false,
     postGithubActions: false,
     enabledFixOwners: new Set(["sdk"]),
