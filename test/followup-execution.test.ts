@@ -41,7 +41,7 @@ function makeConfig(stateFile: string, overrides?: Partial<AppConfig>): AppConfi
     foundryModelDeployment: "gpt-4.1",
     dryRun: false,
     postGithubActions: false,
-    enabledFixOwners: new Set(["sdk", "tooling"]),
+    enabledFixOwners: new Set(["sdk"]),
     escalationMention: "@MaryGao",
     toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
     sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
@@ -528,6 +528,9 @@ describe("SDK draft-PR fix execution and preview vs --apply safety", () => {
     // Read-only lookups ran in preview mode.
     expect(github.listSubIssues).toHaveBeenCalledTimes(1);
     expect(github.getPullRequest).toHaveBeenCalledWith("Azure/azure-rest-api-specs", 47000);
+
+    // Fix Agent is NOT called for tooling or service_team (handled by triage follow-up).
+    expect(foundry.dispatchFix).not.toHaveBeenCalled();
 
     // Zero GitHub write operations in preview mode.
     expect(github.createIssue).not.toHaveBeenCalled();

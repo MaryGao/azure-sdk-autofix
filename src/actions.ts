@@ -114,7 +114,10 @@ export function buildFollowUpActions(
   finding: ReviewFinding,
   triage: TriageResult,
   config: FollowUpConfig,
-  fixResult?: Pick<FixDispatchResult, "linkedIssueUrl" | "prReplyComment" | "targetRepo" | "validationCommand" | "reason">,
+  fixResult?: Pick<
+    FixDispatchResult,
+    "linkedIssueUrl" | "prReplyComment" | "targetRepo" | "rootCauseAnalysis" | "validationCommand" | "reason"
+  >,
   context?: FollowUpContext,
 ): PlannedAction[] {
   if (triage.verdict === "no_issue") {
@@ -258,7 +261,8 @@ export function buildFollowUpActions(
 
   if (config.enabledFixOwners.has(triage.owner)) {
     if (triage.owner === "sdk") {
-      const targetRepo = fixResult?.targetRepo ?? config.monitorRepo ?? finding.repo;
+      const targetRepo =
+        fixResult?.targetRepo ?? triage.targetRepo ?? config.monitorRepo ?? finding.repo;
       const workflowRepo = config.sdkFixWorkflowRepo ?? targetRepo;
       const workflowFile = config.sdkFixWorkflowFile ?? "sdk-autofix-draft-pr.yml";
       const workflowRef = config.sdkFixWorkflowRef ?? "main";
@@ -267,6 +271,8 @@ export function buildFollowUpActions(
         triage.validationPlan ??
         "npm run build && npm test";
       const fixTarget = triage.fixTarget ?? finding.path ?? "";
+      const fixSummary =
+        fixResult?.rootCauseAnalysis ?? fixResult?.reason ?? triage.evidence;
 
       return [
         PlannedActionSchema.parse({
@@ -283,7 +289,7 @@ export function buildFollowUpActions(
             finding_id: finding.findingId,
             fix_target: fixTarget,
             validation_command: validationCommand,
-            fix_summary: fixResult?.reason ?? triage.evidence,
+            fix_summary: fixSummary,
             draft_only: "true",
             auto_approve: "false",
             auto_merge: "false",
@@ -298,7 +304,7 @@ export function buildFollowUpActions(
         kind: "dispatch_fix_agent",
         executed: false,
         targetUrl: finding.url,
-        summary: `Dispatch Fix Agent for confirmed ${triage.owner} defect (${triage.fixTarget ?? finding.path ?? "see triage"}).`,
+        summary: `Dispatch Fix Agent for confirmed ${triage.owner} defect in ${fixResult?.targetRepo ?? triage.targetRepo ?? "positioned repo"} (${triage.fixTarget ?? finding.path ?? "see triage"}).`,
       }),
     ];
   }

@@ -58,18 +58,19 @@ describe("Golden AutoPR triage cases (#41191, #41189, #41155, #41149, #41103, #4
         needsHumanEscalation: testCase.expected.needsHumanEscalation,
       });
 
-      // With SDK + tooling enabled, only confirmed non-escalated tooling/sdk issues dispatch.
-      const gate = shouldDispatchFix(expectedTriage, new Set(["sdk", "tooling"]));
+      // Fix Agent is reserved for confirmed, non-escalated code-fix owners (sdk/spec/codegen),
+      // NOT tooling (which is handled by triage follow-up: sub-issue tracking + PR reply).
+      const gate = shouldDispatchFix(expectedTriage, new Set(["sdk"]));
       const shouldDispatch =
         testCase.expected.verdict === "confirmed_issue" &&
         !testCase.expected.needsHumanEscalation &&
-        (testCase.expected.owner === "sdk" || testCase.expected.owner === "tooling");
+        testCase.expected.owner === "sdk";
       expect(gate.allowed).toBe(shouldDispatch);
 
       const planned = buildFollowUpActions(parsedFinding, expectedTriage, {
         escalationMention: "@MaryGao",
         toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
-        enabledFixOwners: new Set(["sdk", "tooling"]),
+        enabledFixOwners: new Set(["sdk"]),
       });
       expect(planned.length).toBeGreaterThan(0);
       expect(planned.every((action) => action.executed === false)).toBe(true);

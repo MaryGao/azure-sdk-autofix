@@ -68,6 +68,8 @@ function resolveGithubToken(): string {
   );
 }
 
+const CODE_FIX_OWNERS = new Set<DefectOwner>(["spec", "codegen", "sdk"]);
+
 function parseEnabledOwners(raw: string | undefined): Set<DefectOwner> {
   const value = raw ?? "sdk";
   const owners = new Set<DefectOwner>();
@@ -77,13 +79,10 @@ function parseEnabledOwners(raw: string | undefined): Set<DefectOwner> {
       continue;
     }
     const parsed = DefectOwnerSchema.safeParse(trimmed);
-    if (
-      !parsed.success ||
-      parsed.data === "unknown" ||
-      parsed.data === "none" ||
-      parsed.data === "service_team"
-    ) {
-      throw new Error(`Invalid ENABLED_FIX_OWNERS entry: "${trimmed}"`);
+    if (!parsed.success || !CODE_FIX_OWNERS.has(parsed.data)) {
+      throw new Error(
+        `Invalid ENABLED_FIX_OWNERS entry: "${trimmed}". Fix Agent only accepts code-fix owners: spec, codegen, sdk.`,
+      );
     }
     owners.add(parsed.data);
   }
@@ -117,7 +116,7 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     foundryApiKey: process.env.FOUNDRY_API_KEY?.trim() || undefined,
     dryRun,
     postGithubActions,
-    enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS ?? "sdk,tooling"),
+    enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS ?? "sdk"),
     escalationMention: (process.env.ESCALATION_MENTION ?? "@MaryGao").trim(),
     toolingEpicIssue: (process.env.TOOLING_EPIC_ISSUE ?? "Azure/azure-sdk-for-js#41193").trim(),
     sdkFixWorkflowRepo: process.env.SDK_FIX_WORKFLOW_REPO?.trim() || undefined,

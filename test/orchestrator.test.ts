@@ -113,6 +113,9 @@ describe("Fix dispatch safety gate", () => {
     expect(
       shouldDispatchFix({ ...baseTriage, owner: "codegen" }, new Set(["sdk"])).allowed,
     ).toBe(false);
+    expect(
+      shouldDispatchFix({ ...baseTriage, owner: "tooling" }, new Set(["sdk", "tooling"])).allowed,
+    ).toBe(false);
   });
 });
 
