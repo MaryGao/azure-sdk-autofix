@@ -117,8 +117,7 @@ export function buildProposedToolingIssue(
     `Tracked as a sub-issue of ${parentEpic}.`,
     "",
     "## Source Finding",
-    `- **PR:** ${finding.prUrl} (#${finding.prNumber})`,
-    `- **Finding:** ${finding.url} (\`${finding.findingId}\`, source=\`${finding.source}\`)`,
+    `- **Review Comment:** ${finding.url} (\`${finding.findingId}\`, source=\`${finding.source}\`)`,
     ...(isFalsePositive
       ? [`- **Review System:** ${reviewSystem.label} (\`${finding.source}\`)`]
       : []),

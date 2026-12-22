@@ -128,6 +128,8 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
     );
     expect(ccrIssue.title).toMatch(/^\[Review Agent - CCR\] /);
     expect(ccrIssue.body).toContain("Copilot Code Review (CCR)");
+    expect(ccrIssue.body).toContain(`- **Review Comment:** ${TOOLING_FINDING.url}`);
+    expect(ccrIssue.body).not.toContain(`- **PR:** ${TOOLING_FINDING.prUrl}`);
 
     const agenticIssue = buildProposedToolingIssue(
       { ...TOOLING_FINDING, source: "agentic-workflow" },
