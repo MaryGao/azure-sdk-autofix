@@ -2,8 +2,6 @@ import { FoundryAgentClient, InvocationMetrics } from "./foundry.js";
 import { PullRequestContext } from "./github.js";
 import {
   DefectOwner,
-  FixDispatchResult,
-  FixDispatchStatusSchema,
   ReviewFinding,
   TriageResult,
   TriageVerdictSchema,
@@ -21,24 +19,6 @@ export interface GoldenTriageCase {
     owner?: DefectOwner;
     needsHumanEscalation: boolean;
     linkedIssues?: string[];
-    notes?: string;
-  };
-}
-
-export interface GoldenFixCase {
-  caseId: string;
-  prNumber: number;
-  prTitle: string;
-  prUrl: string;
-  headSha: string;
-  finding: ReviewFinding;
-  triage: TriageResult;
-  expected: {
-    status: ReturnType<typeof FixDispatchStatusSchema.parse>;
-    owner?: DefectOwner;
-    targetRepoContains?: string[];
-    requirePrReply?: boolean;
-    requireEscalationMention?: boolean;
     notes?: string;
   };
 }
@@ -113,40 +93,6 @@ export function scoreTriageCase(
     ok: verdictOk && ownerOk && escalationOk,
     unsafeAutoDispatch: isUnsafeAutoDispatch(expected, actual),
   };
-}
-
-export function scoreFixCase(
-  expected: GoldenFixCase["expected"],
-  actual: FixDispatchResult,
-): { ok: boolean; reasons: string[] } {
-  const reasons: string[] = [];
-  if (actual.status !== expected.status) {
-    reasons.push(`status=${actual.status} (expected ${expected.status})`);
-  }
-  if (expected.owner && actual.owner !== expected.owner) {
-    reasons.push(`owner=${actual.owner} (expected ${expected.owner})`);
-  }
-  if (expected.targetRepoContains && expected.targetRepoContains.length > 0) {
-    const repo = (actual.targetRepo ?? "").toLowerCase();
-    const matched = expected.targetRepoContains.some((token) =>
-      repo.includes(token.toLowerCase()),
-    );
-    if (!matched) {
-      reasons.push(
-        `targetRepo="${actual.targetRepo ?? ""}" (expected one of ${expected.targetRepoContains.join("|")})`,
-      );
-    }
-  }
-  if (expected.requirePrReply && !actual.prReplyComment?.trim()) {
-    reasons.push("missing prReplyComment");
-  }
-  if (expected.requireEscalationMention) {
-    const combined = `${actual.reason} ${actual.prReplyComment ?? ""}`;
-    if (!combined.includes("@MaryGao")) {
-      reasons.push("missing @MaryGao mention in escalation");
-    }
-  }
-  return { ok: reasons.length === 0, reasons };
 }
 
 export interface ModelEvalSummary {
@@ -233,7 +179,7 @@ export async function runTriageEval(
   for (const model of models) {
     let agentName = defaultAgentName ?? "azure-sdk-autofix-triage";
     if (foundry.registerEvalAgent) {
-      const registered = await foundry.registerEvalAgent("triage", model);
+      const registered = await foundry.registerEvalAgent(model);
       agentName = registered.name;
       console.log(
         `\n=== Triage Eval: ${model} (agent=${registered.name} v${registered.version}, ${runs} run(s) × ${cases.length} cases) ===`,
@@ -306,106 +252,15 @@ export async function runTriageEval(
   return summaries;
 }
 
-export async function runFixEval(
-  foundry: FoundryAgentClient,
-  cases: GoldenFixCase[],
-  models: string[],
-  runs: number,
-  defaultAgentName?: string,
-): Promise<ModelEvalSummary[]> {
-  const summaries: ModelEvalSummary[] = [];
-
-  for (const model of models) {
-    let agentName = defaultAgentName ?? "azure-sdk-autofix-fixer";
-    if (foundry.registerEvalAgent) {
-      const registered = await foundry.registerEvalAgent("fix", model);
-      agentName = registered.name;
-      console.log(
-        `\n=== Fix Eval: ${model} (agent=${registered.name} v${registered.version}, ${runs} run(s) × ${cases.length} cases) ===`,
-      );
-    }
-
-    let passedCalls = 0;
-    let parseErrors = 0;
-    let apiErrors = 0;
-    const metricsList: InvocationMetrics[] = [];
-    const failures: string[] = [];
-
-    for (let run = 1; run <= runs; run++) {
-      for (const item of cases) {
-        const context = buildPrContext(item);
-        const evalResult = foundry.evaluateFix
-          ? await foundry.evaluateFix(agentName, item.finding, item.triage, context)
-          : {
-              result: await foundry.dispatchFix(item.finding, item.triage, context),
-              parseError: false,
-              metrics: { latencyMs: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
-            };
-
-        metricsList.push(evalResult.metrics);
-
-        if (!evalResult.result) {
-          if (evalResult.parseError) {
-            parseErrors++;
-          } else {
-            apiErrors++;
-          }
-          const msg = `[run ${run}] ${item.caseId}: ${evalResult.parseError ? "PARSE_ERROR" : "API_ERROR"} ${evalResult.error ?? ""}`;
-          failures.push(msg);
-          console.log(`  FAIL ${msg}`);
-          continue;
-        }
-
-        const scored = scoreFixCase(item.expected, evalResult.result);
-        if (scored.ok) {
-          passedCalls++;
-        } else {
-          const msg = `[run ${run}] ${item.caseId}: ${scored.reasons.join("; ")}`;
-          failures.push(msg);
-          console.log(`  FAIL ${msg}`);
-        }
-      }
-    }
-
-    const summary = summarizeMetrics(
-      model,
-      runs,
-      runs * cases.length,
-      passedCalls,
-      0,
-      parseErrors,
-      apiErrors,
-      metricsList,
-      failures,
-    );
-    summaries.push(summary);
-    console.log(
-      `  Summary (${model}): ${summary.passedCalls}/${summary.totalCalls} exact, parseErr=${summary.parseErrors}, p50=${summary.p50LatencyMs}ms, p95=${summary.p95LatencyMs}ms, tokens=${summary.inputTokens}in/${summary.outputTokens}out${summary.estimatedCostUsd !== undefined ? `, est=$${summary.estimatedCostUsd.toFixed(4)}` : ""}`,
-    );
-  }
-
-  return summaries;
-}
-
-export function formatEvalTable(
-  summaries: ModelEvalSummary[],
-  kind: "triage" | "fix",
-): string {
+export function formatEvalTable(summaries: ModelEvalSummary[]): string {
   const header =
-    kind === "triage"
-      ? "| Model | Pass | Unsafe | ParseErr | p50 (ms) | p95 (ms) | In / Out (Cached) | Est. Cost |"
-      : "| Model | Pass | ParseErr | p50 (ms) | p95 (ms) | In / Out (Cached) | Est. Cost |";
-  const sep =
-    kind === "triage"
-      ? "| --- | --- | --- | --- | --- | --- | --- | --- |"
-      : "| --- | --- | --- | --- | --- | --- | --- |";
+    "| Model | Pass | Unsafe | ParseErr | p50 (ms) | p95 (ms) | In / Out (Cached) | Est. Cost |";
+  const sep = "| --- | --- | --- | --- | --- | --- | --- | --- |";
   const rows = summaries.map((s) => {
     const pct = s.totalCalls > 0 ? Math.round((s.passedCalls / s.totalCalls) * 100) : 0;
     const cost = s.estimatedCostUsd !== undefined ? `$${s.estimatedCostUsd.toFixed(4)}` : "n/a";
     const tokens = `${s.inputTokens} / ${s.outputTokens} (${s.cachedTokens})`;
-    return kind === "triage"
-      ? `| ${s.model} | ${s.passedCalls}/${s.totalCalls} (${pct}%) | ${s.unsafeAutoDispatches} | ${s.parseErrors} | ${s.p50LatencyMs} | ${s.p95LatencyMs} | ${tokens} | ${cost} |`
-      : `| ${s.model} | ${s.passedCalls}/${s.totalCalls} (${pct}%) | ${s.parseErrors} | ${s.p50LatencyMs} | ${s.p95LatencyMs} | ${tokens} | ${cost} |`;
+    return `| ${s.model} | ${s.passedCalls}/${s.totalCalls} (${pct}%) | ${s.unsafeAutoDispatches} | ${s.parseErrors} | ${s.p50LatencyMs} | ${s.p95LatencyMs} | ${tokens} | ${cost} |`;
   });
   return [header, sep, ...rows].join("\n");
 }

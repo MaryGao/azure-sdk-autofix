@@ -46,11 +46,10 @@ Then register the Triage (`FOUNDRY_TRIAGE_MODEL_DEPLOYMENT`, default `gpt-4.1`) 
 npm run dev -- setup-agents
 ```
 
-### 4. Benchmark candidate models against golden cases
+### 4. Benchmark candidate Triage models against golden cases
 
 ```powershell
 npm run dev -- eval --models gpt-4.1,gpt-4.1-mini,gpt-5-mini,gpt-5.4-mini --runs 3
-npm run dev -- eval --fix --models gpt-4.1,gpt-5.3-codex,gpt-5.4 --runs 2
 ```
 
 ### 5. Run the continuous long-running monitor

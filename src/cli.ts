@@ -3,9 +3,7 @@ import path from "node:path";
 import { loadConfig } from "./config.js";
 import {
   formatEvalTable,
-  GoldenFixCase,
   GoldenTriageCase,
-  runFixEval,
   runTriageEval,
 } from "./eval.js";
 import { createFoundryClient } from "./foundry.js";
@@ -15,11 +13,11 @@ import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
-  npm run dev -- setup-agents                                  Register Triage and Fix agents in Microsoft Foundry
-  npm run dev -- eval [--fix] [--models m1,m2] [--runs N]      Evaluate live Foundry agent(s) against golden cases
-  npm run dev -- pr <prNumber> [--apply]                       Collect, triage, and show action summary (--apply posts to GitHub)
-  npm run dev -- monitor --once [--apply]                      Run one sweep across open JS AutoPRs
-  npm run dev -- monitor [--apply]                             Run the continuous long-running PR monitor`);
+  npm run dev -- setup-agents                           Register Triage and Fix agents in Microsoft Foundry
+  npm run dev -- eval [--models m1,m2] [--runs N]       Evaluate live Foundry Triage agent against golden cases
+  npm run dev -- pr <prNumber> [--apply]                Collect, triage, and show action summary (--apply posts to GitHub)
+  npm run dev -- monitor --once [--apply]               Run one sweep across open JS AutoPRs
+  npm run dev -- monitor [--apply]                      Run the continuous long-running PR monitor`);
 }
 
 function getFlagValue(args: string[], flag: string): string | undefined {
@@ -56,39 +54,18 @@ async function main(): Promise<void> {
   }
 
   if (command === "eval") {
-    const isFix = args.includes("--fix");
     const runsRaw = getFlagValue(args, "--runs");
     const runs = runsRaw ? Number(runsRaw) : 1;
     if (!Number.isInteger(runs) || runs <= 0) {
       throw new Error(`Expected positive integer for --runs, got "${runsRaw}".`);
     }
     const modelsRaw = getFlagValue(args, "--models") ?? getFlagValue(args, "--model");
-    const defaultModel = isFix
-      ? config.foundryFixModelDeployment
-      : config.foundryTriageModelDeployment;
     const models = modelsRaw
       ? modelsRaw
           .split(",")
           .map((item) => item.trim())
           .filter(Boolean)
-      : [defaultModel];
-
-    if (isFix) {
-      const fixturePath = path.resolve(process.cwd(), "test/fixtures/fix-cases.json");
-      const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as GoldenFixCase[];
-      const summaries = await runFixEval(
-        foundry,
-        cases,
-        models,
-        runs,
-        config.foundryFixAgentName,
-      );
-      console.log("\n" + formatEvalTable(summaries, "fix"));
-      if (summaries.some((s) => s.passedCalls < s.totalCalls)) {
-        process.exitCode = 1;
-      }
-      return;
-    }
+      : [config.foundryTriageModelDeployment];
 
     const fixturePath = path.resolve(process.cwd(), "test/fixtures/triage-cases.json");
     const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as GoldenTriageCase[];
@@ -99,7 +76,7 @@ async function main(): Promise<void> {
       runs,
       config.foundryTriageAgentName,
     );
-    console.log("\n" + formatEvalTable(summaries, "triage"));
+    console.log("\n" + formatEvalTable(summaries));
     if (summaries.some((s) => s.passedCalls < s.totalCalls)) {
       process.exitCode = 1;
     }

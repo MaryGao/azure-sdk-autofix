@@ -5,16 +5,13 @@ import { describe, expect, it } from "vitest";
 import { buildFollowUpActions, executeFollowUpActions } from "../src/actions.js";
 import {
   estimateCostUsd,
-  GoldenFixCase,
   GoldenTriageCase,
   percentile,
-  scoreFixCase,
   scoreTriageCase,
 } from "../src/eval.js";
 import { classifyFindingSource, isNoiseComment } from "../src/github.js";
 import { shouldDispatchFix } from "../src/orchestrator.js";
 import {
-  FixDispatchResultSchema,
   ReviewFindingSchema,
   TriageResultSchema,
 } from "../src/schemas.js";
@@ -26,9 +23,6 @@ const FIXTURES_DIR = path.resolve(
 
 const cases: GoldenTriageCase[] = JSON.parse(
   readFileSync(path.join(FIXTURES_DIR, "triage-cases.json"), "utf8"),
-);
-const fixCases: GoldenFixCase[] = JSON.parse(
-  readFileSync(path.join(FIXTURES_DIR, "fix-cases.json"), "utf8"),
 );
 
 describe("Golden AutoPR triage cases (real PRs + owner coverage)", () => {
@@ -129,15 +123,7 @@ describe("Golden AutoPR triage cases (real PRs + owner coverage)", () => {
   });
 });
 
-describe("Golden Fix cases and eval scoring helpers", () => {
-  it("validates all 6 fix-cases fixtures", () => {
-    expect(fixCases).toHaveLength(6);
-    for (const item of fixCases) {
-      expect(() => ReviewFindingSchema.parse(item.finding)).not.toThrow();
-      expect(() => TriageResultSchema.parse(item.triage)).not.toThrow();
-    }
-  });
-
+describe("Triage eval scoring helpers", () => {
   it("flags unsafe auto-dispatches when non-confirmed or escalated cases are auto-dispatched", () => {
     const scored = scoreTriageCase(
       { verdict: "false_positive", owner: "tooling", needsHumanEscalation: false },
@@ -154,20 +140,7 @@ describe("Golden Fix cases and eval scoring helpers", () => {
     expect(scored.unsafeAutoDispatch).toBe(true);
   });
 
-  it("scores FixDispatchResult expectations and computes latency/cost metrics", () => {
-    const valid = FixDispatchResultSchema.parse({
-      findingId: "f1",
-      status: "escalated",
-      owner: "unknown",
-      reason: "Unclear ownership; cc @MaryGao for review.",
-    });
-    expect(
-      scoreFixCase(
-        { status: "escalated", requireEscalationMention: true },
-        valid,
-      ).ok,
-    ).toBe(true);
-
+  it("computes latency percentiles and token cost estimates", () => {
     expect(percentile([100, 200, 300, 400, 500], 50)).toBe(300);
     expect(percentile([100, 200, 300, 400, 500], 95)).toBe(500);
     expect(estimateCostUsd("gpt-4.1-mini", 1_000_000, 1_000_000, 0)).toBeCloseTo(2.0);
