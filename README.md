@@ -30,7 +30,17 @@ DRY_RUN=true npm run dev -- pr 41191
 DRY_RUN=true npm run dev -- monitor --once
 ```
 
-### 3. Run the continuous long-running monitor
+### 3. Provision Microsoft Foundry (if you don't have one yet)
+
+Requires [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) (`az login`):
+
+```powershell
+.\infra\provision.ps1 -ResourceGroup rg-azure-sdk-autofix -Location eastus2 -WriteEnv
+```
+
+This deploys a Microsoft Foundry account (`AIServices`), project, `gpt-4.1` model deployment, grants your signed-in user the `Azure AI User` role, and writes `FOUNDRY_PROJECT_ENDPOINT` + `DRY_RUN=false` to `.env`.
+
+### 4. Run the continuous long-running monitor
 
 ```bash
 cp .env.example .env
