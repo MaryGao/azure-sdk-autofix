@@ -117,6 +117,7 @@ export const PlannedActionSchema = z.object({
   commentBody: z.string().optional(),
   issueTitle: z.string().optional(),
   issueBody: z.string().optional(),
+  issueLabels: z.array(z.string()).optional(),
   matchedIssueUrl: z.string().url().optional(),
   parentEpic: z.string().optional(),
   workflowRepo: z.string().optional(),

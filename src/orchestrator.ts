@@ -13,7 +13,7 @@ import {
 } from "./fix/monitor.js";
 import { FixContextReader, prepareFixContext } from "./fix/runner.js";
 import { FoundryAgentClient } from "./foundry.js";
-import { GitHubClient, PullRequestSummary } from "./github.js";
+import { GitHubClient, isJsMgmtAutoPr, PullRequestSummary } from "./github.js";
 import {
   DefectOwner,
   FixDispatchResult,
@@ -81,6 +81,19 @@ export class PrMonitorOrchestrator {
   ) {}
 
   async processPr(pr: PullRequestSummary): Promise<PrRunSummary> {
+    if (!isJsMgmtAutoPr(pr)) {
+      return {
+        prNumber: pr.number,
+        prTitle: pr.title,
+        prUrl: pr.url,
+        totalFindings: 0,
+        newFindings: 0,
+        postGithubActions: this.config.postGithubActions,
+        triaged: [],
+        fixes: [],
+      };
+    }
+
     const findings = await this.github.collectPrFindings(this.config.monitorRepo, pr);
     const newFindings = findings.filter(
       (finding) => !this.state.hasProcessedFinding(pr.number, finding.findingId),

@@ -117,6 +117,7 @@ export function buildProposedToolingIssue(
     `Tracked as a sub-issue of ${parentEpic}.`,
     "",
     "## Source Finding",
+    "- **Scope:** Mgmt (JS Management-Plane AutoPR)",
     `- **Review Comment:** ${finding.url} (\`${finding.findingId}\`, source=\`${finding.source}\`)`,
     ...(isFalsePositive
       ? [`- **Review System:** ${reviewSystem.label} (\`${finding.source}\`)`]

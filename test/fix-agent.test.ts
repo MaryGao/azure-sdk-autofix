@@ -222,7 +222,9 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
       enabledFixOwners: new Set(["sdk"]),
       escalationMention: "@MaryGao",
       toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+      toolingIssueLabels: ["Mgmt"],
       codegenEpicIssue: "Azure/typespec-azure#6492",
+      codegenIssueLabels: ["emitter:typescript", "external:mgmt"],
       sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
       sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
       sdkFixWorkflowRef: "main",
@@ -350,7 +352,9 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
       enabledFixOwners: new Set(["sdk", "codegen"]),
       escalationMention: "@MaryGao",
       toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+      toolingIssueLabels: ["Mgmt"],
       codegenEpicIssue: "Azure/typespec-azure#6492",
+      codegenIssueLabels: ["emitter:typescript", "external:mgmt"],
       sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
       sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
       sdkFixWorkflowRef: "main",
@@ -387,6 +391,7 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
       "Azure/typespec-azure",
       expect.stringContaining("[typespec-ts]"),
       expect.stringContaining("Azure/typespec-azure#6492"),
+      ["emitter:typescript", "external:mgmt"],
     );
     expect(github.addSubIssue).toHaveBeenCalledWith("Azure/typespec-azure", 6492, 990001);
     expect(applied.fixes[0].linkedIssueUrl).toBe("https://github.com/Azure/typespec-azure/issues/6501");
@@ -498,7 +503,9 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
         enabledFixOwners: new Set(["sdk", "tooling"]),
         escalationMention: "@MaryGao",
         toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+        toolingIssueLabels: ["Mgmt"],
         codegenEpicIssue: "Azure/typespec-azure#6492",
+        codegenIssueLabels: ["emitter:typescript", "external:mgmt"],
         sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
         sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
         sdkFixWorkflowRef: "main",

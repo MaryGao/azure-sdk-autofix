@@ -44,7 +44,9 @@ function makeConfig(stateFile: string, overrides?: Partial<AppConfig>): AppConfi
     enabledFixOwners: new Set(["sdk"]),
     escalationMention: "@MaryGao",
     toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+    toolingIssueLabels: ["Mgmt"],
     codegenEpicIssue: "Azure/typespec-azure#6492",
+    codegenIssueLabels: ["emitter:typescript", "external:mgmt"],
     sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
     sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
     sdkFixWorkflowRef: "main",
@@ -272,6 +274,7 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
       "Azure/azure-sdk-for-js",
       planned[0].issueTitle,
       planned[0].issueBody,
+      ["Mgmt"],
     );
     expect(writer.addSubIssue).toHaveBeenCalledWith("Azure/azure-sdk-for-js", 41193, 888888);
     expect(writer.replyToReviewComment).toHaveBeenCalledWith(

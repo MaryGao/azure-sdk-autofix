@@ -30,7 +30,9 @@ export type FollowUpConfig = Pick<
   Partial<
     Pick<
       AppConfig,
+      | "toolingIssueLabels"
       | "codegenEpicIssue"
+      | "codegenIssueLabels"
       | "monitorRepo"
       | "sdkFixWorkflowRepo"
       | "sdkFixWorkflowFile"
@@ -179,6 +181,7 @@ export function buildFollowUpActions(
         parentEpic: config.toolingEpicIssue,
         issueTitle: proposed.title,
         issueBody: proposed.body,
+        issueLabels: config.toolingIssueLabels ?? ["Mgmt"],
         summary: `Track review-agent false positive under ${config.toolingEpicIssue}: ${note}`,
       }),
     ];
@@ -256,6 +259,7 @@ export function buildFollowUpActions(
         parentEpic: config.toolingEpicIssue,
         issueTitle: proposed.title,
         issueBody: proposed.body,
+        issueLabels: config.toolingIssueLabels ?? ["Mgmt"],
         summary: `Create new tooling sub-issue under ${config.toolingEpicIssue}: "${proposed.title}".`,
       }),
     );
@@ -351,6 +355,7 @@ export function buildFollowUpActions(
         parentEpic: codegenEpic,
         issueTitle: proposed.title,
         issueBody: proposed.body,
+        issueLabels: config.codegenIssueLabels ?? ["emitter:typescript", "external:mgmt"],
         summary: `Create new codegen sub-issue under ${codegenEpic}: "${proposed.title}".`,
       }),
     );
@@ -467,6 +472,7 @@ export async function executeFollowUpActions(
           parentRepo,
           action.issueTitle,
           action.issueBody ?? action.summary,
+          action.issueLabels,
         );
         if (github.addSubIssue) {
           await github.addSubIssue(parentRepo, parentIssueNumber, created.id);
