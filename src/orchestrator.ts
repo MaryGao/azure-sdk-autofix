@@ -366,6 +366,7 @@ export class PrMonitorOrchestrator {
     const prs = await this.github.listOpenJsAutoPrs(
       this.config.monitorRepo,
       this.config.monitorPrLimit,
+      this.config.monitorPrMaxAgeDays,
     );
     const summaries: PrRunSummary[] = [];
 

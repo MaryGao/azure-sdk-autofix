@@ -33,6 +33,7 @@ function makeConfig(stateFile: string, overrides?: Partial<AppConfig>): AppConfi
     monitorRepo: "Azure/azure-sdk-for-js",
     monitorIntervalMs: 1000,
     monitorPrLimit: 10,
+    monitorPrMaxAgeDays: 7,
     stateFile,
     foundryProjectEndpoint: "https://example.services.ai.azure.com/api/projects/poc",
     foundryApiVersion: "2025-11-15-preview",

@@ -8,6 +8,7 @@ export interface PullRequestSummary {
   author: string;
   labels: string[];
   body: string;
+  createdAt?: string;
 }
 
 export interface PullRequestContext {
@@ -59,6 +60,7 @@ interface GitHubPrResponse {
   title: string;
   html_url: string;
   body: string | null;
+  created_at?: string;
   head: { sha: string };
   user: { login: string } | null;
   labels: Array<{ name?: string }>;
@@ -532,6 +534,7 @@ export class GitHubClient {
       author: raw.user?.login ?? "unknown",
       labels: raw.labels.map((label) => label.name ?? "").filter(Boolean),
       body: raw.body ?? "",
+      ...(raw.created_at ? { createdAt: raw.created_at } : {}),
     };
   }
 
@@ -540,27 +543,41 @@ export class GitHubClient {
     return this.toSummary(raw);
   }
 
-  async listOpenJsAutoPrs(repo: string, limit = 20): Promise<PullRequestSummary[]> {
+  async listOpenJsAutoPrs(
+    repo: string,
+    limit = 20,
+    maxAgeDays = 7,
+    nowMs = Date.now(),
+  ): Promise<PullRequestSummary[]> {
     const perPage = Math.min(Math.max(limit * 2, 30), 100);
     const matching: PullRequestSummary[] = [];
     const seenPrNumbers = new Set<number>();
+    const cutoffMs = maxAgeDays > 0 ? nowMs - maxAgeDays * 24 * 60 * 60 * 1000 : undefined;
 
     await this.requestPaginated<GitHubPrResponse>(
-      `/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=${perPage}`,
+      `/repos/${repo}/pulls?state=open&sort=created&direction=desc&per_page=${perPage}`,
       {
         maxPages: 10,
         shouldStop: (items) => {
+          let reachedOlderThanCutoff = false;
           for (const raw of items) {
             if (seenPrNumbers.has(raw.number)) {
               continue;
             }
             seenPrNumbers.add(raw.number);
+            if (cutoffMs !== undefined && raw.created_at) {
+              const createdMs = Date.parse(raw.created_at);
+              if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
+                reachedOlderThanCutoff = true;
+                continue;
+              }
+            }
             const summary = this.toSummary(raw);
             if (isJsMgmtAutoPr(summary)) {
               matching.push(summary);
             }
           }
-          return matching.length >= limit;
+          return matching.length >= limit || reachedOlderThanCutoff;
         },
       },
     );

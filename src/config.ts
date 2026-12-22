@@ -10,6 +10,7 @@ export interface AppConfig {
   monitorRepo: string;
   monitorIntervalMs: number;
   monitorPrLimit: number;
+  monitorPrMaxAgeDays: number;
   stateStore: StateStoreType;
   stateFile: string;
   azureStorageTableEndpoint?: string;
@@ -148,6 +149,7 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     monitorRepo: (process.env.MONITOR_REPO ?? "Azure/azure-sdk-for-js").trim(),
     monitorIntervalMs: Number(process.env.MONITOR_INTERVAL_MS ?? "60000"),
     monitorPrLimit: Number(process.env.MONITOR_PR_LIMIT ?? "20"),
+    monitorPrMaxAgeDays: Number(process.env.MONITOR_PR_MAX_AGE_DAYS ?? "7"),
     stateStore,
     stateFile: path.resolve(cwd, process.env.STATE_FILE ?? ".state/monitor-state.json"),
     azureStorageTableEndpoint,

@@ -42,6 +42,7 @@ function makeConfig(stateFile: string): AppConfig {
     monitorRepo: "Azure/azure-sdk-for-js",
     monitorIntervalMs: 1000,
     monitorPrLimit: 10,
+    monitorPrMaxAgeDays: 7,
     stateStore: "file",
     stateFile,
     azureStorageTableName: "prmonitorstate",
@@ -690,6 +691,52 @@ describe("GitHubClient pagination and retry reliability", () => {
 
     const prs = await client.listOpenJsAutoPrs("Azure/azure-sdk-for-js", 5);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(prs.map((p) => p.number)).toEqual([41191]);
+  });
+
+  it("filters open JS AutoPRs to those opened within the last 7 days and stops paginating past the cutoff", async () => {
+    const nowMs = Date.parse("2026-12-22T12:00:00Z");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            number: 41191,
+            title: "[AutoPR @azure-arm-containerservice]-generated",
+            html_url: "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+            body: "",
+            created_at: "2026-12-20T00:00:00Z",
+            head: { sha: "sha-recent" },
+            user: { login: "azure-sdk-automation[bot]" },
+            labels: [{ name: "Mgmt" }],
+          },
+          {
+            number: 40030,
+            title: "[AutoPR @azure-arm-old]-generated",
+            html_url: "https://github.com/Azure/azure-sdk-for-js/pull/40030",
+            body: "",
+            created_at: "2026-12-10T00:00:00Z",
+            head: { sha: "sha-old" },
+            user: { login: "azure-sdk-automation[bot]" },
+            labels: [{ name: "Mgmt" }],
+          },
+        ]),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '<https://api.github.com/repos/Azure/azure-sdk-for-js/pulls?state=open&page=2>; rel="next"',
+          },
+        },
+      ),
+    );
+
+    const client = new GitHubClient("tok", {
+      fetchImpl: fetchMock,
+      sleepImpl: async () => {},
+    });
+
+    const prs = await client.listOpenJsAutoPrs("Azure/azure-sdk-for-js", 10, 7, nowMs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(prs.map((p) => p.number)).toEqual([41191]);
   });
 
