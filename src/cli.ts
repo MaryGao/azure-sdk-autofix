@@ -1,25 +1,54 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.js";
+import { applyCodeEdits } from "./fix/patcher.js";
 import { createFoundryClient } from "./foundry.js";
 import { GitHubClient } from "./github.js";
 import { formatSummary, PrMonitorOrchestrator } from "./orchestrator.js";
-import { DefectOwner, ReviewFinding, TriageVerdictSchema } from "./schemas.js";
+import { CodeEditSchema, DefectOwner, ReviewFinding, TriageVerdictSchema } from "./schemas.js";
 import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
-  npm run dev -- setup-agents              Register Triage and Fix agents in Microsoft Foundry
-  npm run dev -- eval                      Evaluate live Foundry Triage Agent against golden test cases
-  npm run dev -- pr <prNumber> [--apply]   Collect, triage, and show action summary (--apply posts to GitHub)
-  npm run dev -- monitor --once [--apply]  Run one sweep across open JS AutoPRs
-  npm run dev -- monitor [--apply]         Run the continuous long-running PR monitor`);
+  npm run dev -- setup-agents                                 Register Triage and Fix agents in Microsoft Foundry
+  npm run dev -- eval                                         Evaluate live Foundry Triage Agent against golden test cases
+  npm run dev -- pr <prNumber> [--apply]                      Collect, triage, and show action summary (--apply posts to GitHub)
+  npm run dev -- monitor --once [--apply]                     Run one sweep across open JS AutoPRs
+  npm run dev -- monitor [--apply]                            Run the continuous long-running PR monitor
+  npm run dev -- apply-fix <editsJson> --repo-dir <dir> [--dry-run]  Atomically validate and apply structured Fix Agent edits`);
 }
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (!command || command === "--help" || command === "-h") {
     printUsage();
+    return;
+  }
+
+  if (command === "apply-fix") {
+    const editsFile = args[0];
+    const repoDirIdx = args.indexOf("--repo-dir");
+    const repoDir = repoDirIdx >= 0 ? args[repoDirIdx + 1] : undefined;
+    const dryRun = args.includes("--dry-run");
+    if (!editsFile || !repoDir) {
+      throw new Error(
+        "Usage: npm run dev -- apply-fix <editsJsonFile> --repo-dir <targetRepoDir> [--dry-run]",
+      );
+    }
+    const raw = JSON.parse(readFileSync(path.resolve(editsFile), "utf8")) as unknown;
+    const editsArray = Array.isArray(raw)
+      ? raw
+      : typeof raw === "object" && raw !== null && "edits" in raw
+        ? (raw as { edits: unknown }).edits
+        : undefined;
+    if (!Array.isArray(editsArray)) {
+      throw new Error("Expected a JSON array of CodeEdit objects or a FixDispatchResult with `edits`.");
+    }
+    const edits = editsArray.map((item) => CodeEditSchema.parse(item));
+    const result = applyCodeEdits(path.resolve(repoDir), edits, { dryRun });
+    console.log(
+      `${result.dryRun ? "[DRY-RUN] Validated" : "Applied"} ${result.diffs.length} edit(s) across ${result.appliedFiles.length} file(s): ${result.appliedFiles.join(", ")}`,
+    );
     return;
   }
 

@@ -13,6 +13,8 @@ export interface PullRequestSummary {
 export interface PullRequestContext {
   pr: PullRequestSummary;
   changedFiles: string[];
+  targetFilePath?: string;
+  targetFileContent?: string;
 }
 
 export interface GitHubIssueSummary {
@@ -210,6 +212,31 @@ export class GitHubClient {
       `/repos/${repo}/commits/${encodeURIComponent(commitSha)}/pulls`,
     );
     return raw.map((item) => this.toSummary(item));
+  }
+
+  async getFileContent(
+    repo: string,
+    filePath: string,
+    ref: string,
+  ): Promise<string | undefined> {
+    const encodedPath = filePath
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    try {
+      const raw = await this.request<{ content?: string; encoding?: string; size?: number }>(
+        `/repos/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+      );
+      if (!raw?.content || raw.encoding !== "base64") {
+        return undefined;
+      }
+      if (raw.size !== undefined && raw.size > 100_000) {
+        return undefined;
+      }
+      return Buffer.from(raw.content.replace(/\n/g, ""), "base64").toString("utf8");
+    } catch {
+      return undefined;
+    }
   }
 
   async dispatchWorkflow(

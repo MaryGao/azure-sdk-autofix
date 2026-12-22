@@ -5,6 +5,7 @@ import {
   GitHubActionWriter,
 } from "./triage/actions.js";
 import { AppConfig } from "./config.js";
+import { FixContextReader, prepareFixContext } from "./fix/runner.js";
 import { FoundryAgentClient } from "./foundry.js";
 import { GitHubClient, PullRequestSummary } from "./github.js";
 import {
@@ -73,7 +74,8 @@ export class PrMonitorOrchestrator {
     > &
       Partial<GitHubActionWriter> &
       Partial<ToolingSubIssueReader> &
-      Partial<Pick<SpecPrReader, "listCommitPullRequests">>,
+      Partial<Pick<SpecPrReader, "listCommitPullRequests">> &
+      FixContextReader,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
   ) {}
@@ -111,7 +113,12 @@ export class PrMonitorOrchestrator {
       const gate = shouldDispatchFix(triage, this.config.enabledFixOwners);
       let fixResult: FixDispatchResult;
       if (gate.allowed) {
-        fixResult = await this.foundry.dispatchFix(finding, triage, context);
+        const fixContext = await prepareFixContext(finding, triage, context, {
+          getFileContent: this.github.getFileContent
+            ? this.github.getFileContent.bind(this.github)
+            : undefined,
+        });
+        fixResult = await this.foundry.dispatchFix(finding, triage, fixContext);
       } else {
         const escalationSuffix = triage.needsHumanEscalation
           ? ` (cc ${this.config.escalationMention})`
@@ -301,6 +308,13 @@ export function formatSummary(summary: PrRunSummary): string {
       lines.push(
         `      [SPEC CHECK] status=${fix.specApproval.status} severity=${fix.specApproval.severity} | ${fix.specApproval.summary}`,
       );
+    }
+    if (fix?.rootCauseAnalysis) {
+      lines.push(`      [FIX ANALYSIS] ${fix.rootCauseAnalysis}`);
+    }
+    if (fix?.edits && fix.edits.length > 0) {
+      const files = Array.from(new Set(fix.edits.map((e) => e.path))).join(", ");
+      lines.push(`      [FIX EDITS] ${fix.edits.length} edit(s) targeting: ${files}`);
     }
     const actions = fix?.actions ?? [];
     for (const action of actions) {

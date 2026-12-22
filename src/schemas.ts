@@ -127,12 +127,24 @@ export const PlannedActionSchema = z.object({
 
 export type PlannedAction = z.infer<typeof PlannedActionSchema>;
 
+export const CodeEditSchema = z.object({
+  path: z.string().min(1),
+  oldText: z.string().min(1),
+  newText: z.string(),
+  description: z.string().min(1),
+});
+
+export type CodeEdit = z.infer<typeof CodeEditSchema>;
+
 export const FixDispatchResultSchema = z.object({
   findingId: z.string().min(1),
   status: FixDispatchStatusSchema,
   owner: DefectOwnerSchema,
   targetRepo: z.string().optional(),
   rootCauseAnalysis: z.string().optional(),
+  edits: z.array(CodeEditSchema).optional(),
+  prTitle: z.string().optional(),
+  prBody: z.string().optional(),
   draftPrUrl: z.string().url().optional(),
   linkedIssueUrl: z.string().url().optional(),
   prReplyComment: z.string().optional(),

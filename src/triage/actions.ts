@@ -1,4 +1,5 @@
 import { AppConfig } from "../config.js";
+import { buildSdkFixWorkflowAction } from "../fix/runner.js";
 import { GitHubClient, parseIssueRef } from "../github.js";
 import {
   FixDispatchResult,
@@ -116,7 +117,14 @@ export function buildFollowUpActions(
   config: FollowUpConfig,
   fixResult?: Pick<
     FixDispatchResult,
-    "linkedIssueUrl" | "prReplyComment" | "targetRepo" | "rootCauseAnalysis" | "validationCommand" | "reason"
+    | "linkedIssueUrl"
+    | "prReplyComment"
+    | "targetRepo"
+    | "rootCauseAnalysis"
+    | "edits"
+    | "prTitle"
+    | "validationCommand"
+    | "reason"
   >,
   context?: FollowUpContext,
 ): PlannedAction[] {
@@ -261,42 +269,7 @@ export function buildFollowUpActions(
 
   if (config.enabledFixOwners.has(triage.owner)) {
     if (triage.owner === "sdk") {
-      const targetRepo =
-        fixResult?.targetRepo ?? triage.targetRepo ?? config.monitorRepo ?? finding.repo;
-      const workflowRepo = config.sdkFixWorkflowRepo ?? targetRepo;
-      const workflowFile = config.sdkFixWorkflowFile ?? "sdk-autofix-draft-pr.yml";
-      const workflowRef = config.sdkFixWorkflowRef ?? "main";
-      const validationCommand =
-        fixResult?.validationCommand ??
-        triage.validationPlan ??
-        "npm run build && npm test";
-      const fixTarget = triage.fixTarget ?? finding.path ?? "";
-      const fixSummary =
-        fixResult?.rootCauseAnalysis ?? fixResult?.reason ?? triage.evidence;
-
-      return [
-        PlannedActionSchema.parse({
-          kind: "dispatch_fix_agent",
-          executed: false,
-          targetUrl: finding.url,
-          workflowRepo,
-          workflowFile,
-          workflowRef,
-          workflowInputs: {
-            target_repo: targetRepo,
-            source_pr_number: String(finding.prNumber),
-            source_head_sha: finding.headSha,
-            finding_id: finding.findingId,
-            fix_target: fixTarget,
-            validation_command: validationCommand,
-            fix_summary: fixSummary,
-            draft_only: "true",
-            auto_approve: "false",
-            auto_merge: "false",
-          },
-          summary: `Dispatch draft-PR SDK fix workflow (${workflowRepo}/${workflowFile}@${workflowRef}) for ${fixTarget || "confirmed sdk defect"} [draft-only, no auto-approve/merge].`,
-        }),
-      ];
+      return [buildSdkFixWorkflowAction(finding, triage, config, fixResult)];
     }
 
     return [
