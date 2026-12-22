@@ -15,6 +15,41 @@ export interface PullRequestContext {
   changedFiles: string[];
 }
 
+export interface GitHubIssueSummary {
+  id: number;
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  html_url: string;
+}
+
+interface GitHubIssueResponse {
+  id: number;
+  number: number;
+  title: string;
+  body: string | null;
+  state: string;
+  html_url: string;
+}
+
+export function parseIssueRef(ref: string): { repo: string; issueNumber: number } {
+  const trimmed = ref.trim();
+  const urlMatch = trimmed.match(
+    /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)(?:[/?#].*)?$/i,
+  );
+  if (urlMatch) {
+    return { repo: urlMatch[1], issueNumber: Number(urlMatch[2]) };
+  }
+  const shortMatch = trimmed.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
+  if (shortMatch) {
+    return { repo: shortMatch[1], issueNumber: Number(shortMatch[2]) };
+  }
+  throw new Error(
+    `Invalid GitHub issue reference "${ref}". Expected "owner/repo#123" or GitHub issue URL.`,
+  );
+}
+
 interface GitHubPrResponse {
   number: number;
   title: string;
@@ -118,7 +153,81 @@ export class GitHubClient {
       const text = await response.text();
       throw new Error(`GitHub API ${apiPath} failed (${response.status}): ${text}`);
     }
-    return (await response.json()) as T;
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    const text = await response.text();
+    if (!text.trim()) {
+      return undefined as T;
+    }
+    return JSON.parse(text) as T;
+  }
+
+  private toIssueSummary(raw: GitHubIssueResponse): GitHubIssueSummary {
+    return {
+      id: raw.id,
+      number: raw.number,
+      title: raw.title,
+      body: raw.body ?? "",
+      state: raw.state,
+      html_url: raw.html_url,
+    };
+  }
+
+  async listSubIssues(repo: string, parentIssueNumber: number): Promise<GitHubIssueSummary[]> {
+    const raw = await this.request<GitHubIssueResponse[]>(
+      `/repos/${repo}/issues/${parentIssueNumber}/sub_issues?per_page=100`,
+    );
+    return raw.map((item) => this.toIssueSummary(item));
+  }
+
+  async createIssue(
+    repo: string,
+    title: string,
+    body: string,
+    labels?: string[],
+  ): Promise<GitHubIssueSummary> {
+    const raw = await this.request<GitHubIssueResponse>(`/repos/${repo}/issues`, {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        body,
+        ...(labels && labels.length > 0 ? { labels } : {}),
+      }),
+    });
+    return this.toIssueSummary(raw);
+  }
+
+  async addSubIssue(repo: string, parentIssueNumber: number, subIssueId: number): Promise<void> {
+    await this.request<unknown>(`/repos/${repo}/issues/${parentIssueNumber}/sub_issues`, {
+      method: "POST",
+      body: JSON.stringify({ sub_issue_id: subIssueId }),
+    });
+  }
+
+  async listCommitPullRequests(repo: string, commitSha: string): Promise<PullRequestSummary[]> {
+    const raw = await this.request<GitHubPrResponse[]>(
+      `/repos/${repo}/commits/${encodeURIComponent(commitSha)}/pulls`,
+    );
+    return raw.map((item) => this.toSummary(item));
+  }
+
+  async dispatchWorkflow(
+    repo: string,
+    workflowFile: string,
+    ref: string,
+    inputs: Record<string, string>,
+  ): Promise<{ workflowUrl: string }> {
+    await this.request<void>(
+      `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ref, inputs }),
+      },
+    );
+    return {
+      workflowUrl: `https://github.com/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}`,
+    };
   }
 
   async replyToReviewComment(

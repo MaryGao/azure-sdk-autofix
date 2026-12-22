@@ -7,7 +7,10 @@ Autonomous Azure SDK review, triage, and autofix workflow powered by **Microsoft
 1. **Review Collector (`src/github.ts`)** — Polls open JS management-plane AutoPRs in `Azure/azure-sdk-for-js` (`azure-sdk-automation[bot]`, `Mgmt` label / `[AutoPR ...]` title), collects PR reviews, inline review comments, and review-relevant issue comments, and filters out CI status noise.
 2. **State Store (`src/state.ts`)** — Tracks processed finding IDs and `headSha` per PR so restarts and repeated polls are idempotent. Swappable for Azure Table Storage or Cosmos DB when deployed.
 3. **Foundry Triage Agent (`src/foundry.ts`, `prompts/triage-agent.md`)** — Classifies each finding as `confirmed_issue`, `false_positive`, or `undetermined`, identifies the owning source (`spec`, `codegen`, `sdk`, `tooling`, `unknown`), and returns a strict JSON `TriageResult`.
-4. **Foundry Fix Agent (`src/foundry.ts`, `prompts/fix-agent.md`)** — Only invoked for `confirmed_issue` findings whose owner is in `ENABLED_FIX_OWNERS` and that do not require human escalation. Draft-PR boundary only (no autonomous approval or merge).
+4. **Foundry Fix Agent (`src/foundry.ts`, `prompts/fix-agent.md`) & Follow-up Execution (`src/actions.ts`, `src/tooling.ts`, `src/spec-approval.ts`)**:
+   - **Tooling (`owner: "tooling"`):** Searches existing sub-issues of `Azure/azure-sdk-for-js#41193` to avoid duplicates; in preview mode (`POST_GITHUB_ACTIONS=false`) prints the exact matched or proposed sub-issue and PR reply text; with `--apply` / `POST_GITHUB_ACTIONS=true` creates & attaches a new sub-issue only if none matches, then replies on the PR linking that issue.
+   - **Service team (`owner: "service_team"`):** Traces the AutoPR back to its originating `azure-rest-api-specs` PR (via PR link or commit SHA) and checks spec-level breaking-change approval labels (`small_issue` if approved, `major_blocker` if unapproved) before formatting the `@MaryGao` escalation comment.
+   - **SDK (`owner: "sdk"`):** Dispatches the isolated draft-PR GitHub Actions workflow (`.github/workflows/sdk-autofix-draft-pr.yml`) with `draft_only=true`, `auto_approve=false`, and `auto_merge=false` to validate build/test and open a draft PR only.
 
 ## Quick Start
 

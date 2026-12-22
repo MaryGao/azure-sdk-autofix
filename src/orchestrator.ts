@@ -1,6 +1,7 @@
 import {
   buildFollowUpActions,
   executeFollowUpActions,
+  FollowUpContext,
   GitHubActionWriter,
 } from "./actions.js";
 import { AppConfig } from "./config.js";
@@ -11,9 +12,12 @@ import {
   FixDispatchResult,
   PlannedAction,
   ReviewFinding,
+  SpecBreakingChangeCheck,
   TriageResult,
 } from "./schemas.js";
+import { checkSpecBreakingChangeApproval, SpecPrReader } from "./spec-approval.js";
 import { StateStore } from "./state.js";
+import { resolveToolingSubIssue, ToolingSubIssueReader } from "./tooling.js";
 
 export interface PrRunSummary {
   prNumber: number;
@@ -62,7 +66,9 @@ export class PrMonitorOrchestrator {
       GitHubClient,
       "listOpenJsAutoPrs" | "getPullRequest" | "getPrContext" | "collectPrFindings"
     > &
-      Partial<GitHubActionWriter>,
+      Partial<GitHubActionWriter> &
+      Partial<ToolingSubIssueReader> &
+      Partial<Pick<SpecPrReader, "listCommitPullRequests">>,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
   ) {}
@@ -113,7 +119,42 @@ export class PrMonitorOrchestrator {
         };
       }
 
-      const planned = buildFollowUpActions(finding, triage, this.config, fixResult);
+      const followUpContext: FollowUpContext = {};
+
+      // Read-only dedup lookup for tooling sub-issues (runs in both preview and --apply mode).
+      if (
+        ((triage.verdict === "confirmed_issue" && triage.owner === "tooling") ||
+          triage.verdict === "false_positive") &&
+        this.github.listSubIssues
+      ) {
+        followUpContext.toolingResolution = await resolveToolingSubIssue(
+          finding,
+          triage,
+          this.config.toolingEpicIssue,
+          { listSubIssues: this.github.listSubIssues.bind(this.github) },
+          fixResult,
+        );
+      }
+
+      // Read-only spec-level breaking-change approval check for service_team findings.
+      let specApproval: SpecBreakingChangeCheck | undefined;
+      if (triage.owner === "service_team") {
+        specApproval = await checkSpecBreakingChangeApproval(pr.body, {
+          getPullRequest: this.github.getPullRequest.bind(this.github),
+          listCommitPullRequests: this.github.listCommitPullRequests
+            ? this.github.listCommitPullRequests.bind(this.github)
+            : async () => [],
+        });
+        followUpContext.specApproval = specApproval;
+      }
+
+      const planned = buildFollowUpActions(
+        finding,
+        triage,
+        this.config,
+        fixResult,
+        followUpContext,
+      );
       let executedActions: PlannedAction[] = planned;
       if (
         this.config.postGithubActions &&
@@ -127,12 +168,34 @@ export class PrMonitorOrchestrator {
           {
             replyToReviewComment: this.github.replyToReviewComment.bind(this.github),
             createIssueComment: this.github.createIssueComment.bind(this.github),
+            createIssue: this.github.createIssue
+              ? this.github.createIssue.bind(this.github)
+              : undefined,
+            addSubIssue: this.github.addSubIssue
+              ? this.github.addSubIssue.bind(this.github)
+              : undefined,
+            dispatchWorkflow: this.github.dispatchWorkflow
+              ? this.github.dispatchWorkflow.bind(this.github)
+              : undefined,
           },
           true,
         );
       }
 
-      fixResult = { ...fixResult, actions: executedActions };
+      const createdOrMatchedIssueUrl =
+        executedActions.find(
+          (action) =>
+            action.kind === "create_tooling_subissue" && (action.postedUrl || action.matchedIssueUrl),
+        )?.postedUrl ??
+        followUpContext.toolingResolution?.matchedIssue?.html_url ??
+        fixResult.linkedIssueUrl;
+
+      fixResult = {
+        ...fixResult,
+        ...(createdOrMatchedIssueUrl ? { linkedIssueUrl: createdOrMatchedIssueUrl } : {}),
+        ...(specApproval ? { specApproval } : {}),
+        actions: executedActions,
+      };
       fixes.push(fixResult);
 
       this.state.recordFindingResult(pr.number, pr.headSha, finding.findingId, triage, fixResult);
@@ -229,10 +292,25 @@ export function formatSummary(summary: PrRunSummary): string {
     lines.push(
       `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} escalation=${triage.needsHumanEscalation}`,
     );
+    if (fix?.specApproval) {
+      lines.push(
+        `      [SPEC CHECK] status=${fix.specApproval.status} severity=${fix.specApproval.severity} | ${fix.specApproval.summary}`,
+      );
+    }
     const actions = fix?.actions ?? [];
     for (const action of actions) {
       const stateTag = action.executed ? "APPLIED" : "PLANNED";
       lines.push(`      [${stateTag} ${action.kind}] ${action.summary}`);
+      if (action.matchedIssueUrl) {
+        lines.push(`        Matched Issue: ${action.matchedIssueUrl}`);
+      } else if (action.issueTitle) {
+        lines.push(`        Proposed Issue Title: ${action.issueTitle}`);
+      }
+      if (action.workflowRepo && action.workflowFile) {
+        lines.push(
+          `        Workflow: ${action.workflowRepo}/${action.workflowFile}@${action.workflowRef ?? "main"} (draft_only=${action.workflowInputs?.draft_only ?? "true"})`,
+        );
+      }
       if (action.commentBody) {
         const preview = action.commentBody.replace(/\r?\n/g, " | ");
         lines.push(`        Comment: ${preview}`);

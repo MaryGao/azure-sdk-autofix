@@ -81,6 +81,31 @@ export const PlannedActionKindSchema = z.enum([
   "dispatch_fix_agent",
 ]);
 
+export const SpecApprovalStatusSchema = z.enum([
+  "approved",
+  "unapproved",
+  "unknown",
+]);
+
+export const BreakingChangeSeveritySchema = z.enum([
+  "small_issue",
+  "major_blocker",
+  "unknown",
+]);
+
+export const SpecBreakingChangeCheckSchema = z.object({
+  status: SpecApprovalStatusSchema,
+  severity: BreakingChangeSeveritySchema,
+  specRepo: z.string().optional(),
+  specPrNumber: z.number().int().positive().optional(),
+  specPrUrl: z.string().url().optional(),
+  specCommitSha: z.string().optional(),
+  matchedLabels: z.array(z.string()),
+  summary: z.string().min(1),
+});
+
+export type SpecBreakingChangeCheck = z.infer<typeof SpecBreakingChangeCheckSchema>;
+
 export const PlannedActionSchema = z.object({
   kind: PlannedActionKindSchema,
   executed: z.boolean(),
@@ -88,7 +113,13 @@ export const PlannedActionSchema = z.object({
   replyToCommentId: z.number().int().positive().optional(),
   commentBody: z.string().optional(),
   issueTitle: z.string().optional(),
+  issueBody: z.string().optional(),
+  matchedIssueUrl: z.string().url().optional(),
   parentEpic: z.string().optional(),
+  workflowRepo: z.string().optional(),
+  workflowFile: z.string().optional(),
+  workflowRef: z.string().optional(),
+  workflowInputs: z.record(z.string(), z.string()).optional(),
   postedUrl: z.string().url().optional(),
   summary: z.string().min(1),
 });
@@ -103,6 +134,8 @@ export const FixDispatchResultSchema = z.object({
   draftPrUrl: z.string().url().optional(),
   linkedIssueUrl: z.string().url().optional(),
   prReplyComment: z.string().optional(),
+  validationCommand: z.string().optional(),
+  specApproval: SpecBreakingChangeCheckSchema.optional(),
   actions: z.array(PlannedActionSchema).optional(),
   reason: z.string().min(1),
 });
