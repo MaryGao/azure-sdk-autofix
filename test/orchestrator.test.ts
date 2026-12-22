@@ -383,14 +383,8 @@ describe("PrMonitorOrchestrator idempotency and routing", () => {
     expect(formatSummary(run3)).toContain("PREVIEW (no GitHub comments posted");
 
     // Only a brand-new comment ID is triaged
-    const newComment: ReviewFinding = {
-      ...findings[0],
-      findingId: "review_comment:5",
-      commentId: 5,
-      headSha: prV2.headSha,
-      body: "New review comment after push.",
-    };
-    github.collectPrFindings.mockResolvedValue([...findings, newComment]);
+    const newComment = makeFinding("review_comment:5", 5, prV2.headSha);
+    github.collectPrFindings.mockResolvedValue([...findingsFor(prV2.headSha), newComment]);
     const run4 = await orchestrator.processPr(prV2);
     expect(run4.newFindings).toBe(1);
     expect(run4.triaged.map((t) => t.findingId)).toEqual(["review_comment:5"]);
@@ -857,14 +851,15 @@ describe("AzureTableStateStore adapter", () => {
     await store.save();
     expect(upsertEntity).toHaveBeenCalledTimes(1);
 
-    // New store instance reading from the same backing table sees persisted state & re-triage rules
+    // New store instance reading from the same backing table skips already-recorded comment IDs
     const reader = new AzureTableStateStore({
       tableName: "prmonitorstate",
       repo: "Azure/azure-sdk-for-js",
       client: fakeClient,
     });
     expect(await reader.hasProcessedFinding(41189, "review_comment:1", "sha-1")).toBe(true);
-    expect(await reader.hasProcessedFinding(41189, "review_comment:1", "sha-2")).toBe(false);
+    expect(await reader.hasProcessedFinding(41189, "review_comment:1", "sha-2")).toBe(true);
+    expect(await reader.hasProcessedFinding(41189, "review_comment:2", "sha-2")).toBe(false);
 
     const fileStore = createStateStore({
       stateStore: "file",
