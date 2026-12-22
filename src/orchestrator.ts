@@ -15,15 +15,24 @@ import {
 } from "./schemas.js";
 import { StateStore } from "./state.js";
 
+export interface FailedFinding {
+  findingId: string;
+  error: string;
+}
+
 export interface PrRunSummary {
   prNumber: number;
   prTitle: string;
   prUrl: string;
+  headSha: string;
+  headShaChanged: boolean;
   totalFindings: number;
   newFindings: number;
+  retriagedFindings: number;
   postGithubActions: boolean;
   triaged: TriageResult[];
   fixes: FixDispatchResult[];
+  failedFindings: FailedFinding[];
 }
 
 export function shouldDispatchFix(
@@ -68,86 +77,130 @@ export class PrMonitorOrchestrator {
   ) {}
 
   async processPr(pr: PullRequestSummary): Promise<PrRunSummary> {
+    await this.state.init?.();
+    const previousState = await this.state.getPrState(pr.number);
+    const headShaChanged = Boolean(previousState && previousState.headSha !== pr.headSha);
+    const previouslyProcessedIds = new Set(previousState?.processedFindingIds ?? []);
+
     const findings = await this.github.collectPrFindings(this.config.monitorRepo, pr);
-    const newFindings = findings.filter(
-      (finding) => !this.state.hasProcessedFinding(pr.number, finding.findingId),
-    );
+    const findingsToProcess: ReviewFinding[] = [];
+    for (const finding of findings) {
+      const processed = await this.state.hasProcessedFinding(
+        pr.number,
+        finding.findingId,
+        pr.headSha,
+      );
+      if (!processed) {
+        findingsToProcess.push(finding);
+      }
+    }
+
+    const retriagedFindings = findingsToProcess.filter((finding) =>
+      previouslyProcessedIds.has(finding.findingId),
+    ).length;
 
     const triaged: TriageResult[] = [];
     const fixes: FixDispatchResult[] = [];
+    const failedFindings: FailedFinding[] = [];
 
-    if (newFindings.length === 0) {
-      this.state.touchPr(pr.number, pr.headSha);
-      this.state.save();
+    if (findingsToProcess.length === 0) {
+      await this.state.touchPr(pr.number, pr.headSha);
+      await this.state.save();
       return {
         prNumber: pr.number,
         prTitle: pr.title,
         prUrl: pr.url,
+        headSha: pr.headSha,
+        headShaChanged,
         totalFindings: findings.length,
         newFindings: 0,
+        retriagedFindings: 0,
         postGithubActions: this.config.postGithubActions,
         triaged,
         fixes,
+        failedFindings,
       };
     }
 
     const context = await this.github.getPrContext(this.config.monitorRepo, pr);
 
-    for (const finding of newFindings) {
-      const triage = await this.foundry.triageFinding(finding, context);
-      triaged.push(triage);
+    for (const finding of findingsToProcess) {
+      try {
+        const triage = await this.foundry.triageFinding(finding, context);
+        triaged.push(triage);
 
-      const gate = shouldDispatchFix(triage, this.config.enabledFixOwners);
-      let fixResult: FixDispatchResult;
-      if (gate.allowed) {
-        fixResult = await this.foundry.dispatchFix(finding, triage, context);
-      } else {
-        const escalationSuffix = triage.needsHumanEscalation
-          ? ` (cc ${this.config.escalationMention})`
-          : "";
-        fixResult = {
-          findingId: finding.findingId,
-          status: triage.needsHumanEscalation ? "escalated" : "skipped",
-          owner: triage.owner,
-          reason: `${gate.reason}${escalationSuffix}`,
-        };
-      }
+        const gate = shouldDispatchFix(triage, this.config.enabledFixOwners);
+        let fixResult: FixDispatchResult;
+        if (gate.allowed) {
+          fixResult = await this.foundry.dispatchFix(finding, triage, context);
+        } else {
+          const escalationSuffix = triage.needsHumanEscalation
+            ? ` (cc ${this.config.escalationMention})`
+            : "";
+          fixResult = {
+            findingId: finding.findingId,
+            status: triage.needsHumanEscalation ? "escalated" : "skipped",
+            owner: triage.owner,
+            reason: `${gate.reason}${escalationSuffix}`,
+          };
+        }
 
-      const planned = buildFollowUpActions(finding, triage, this.config, fixResult);
-      let executedActions: PlannedAction[] = planned;
-      if (
-        this.config.postGithubActions &&
-        this.github.replyToReviewComment &&
-        this.github.createIssueComment
-      ) {
-        executedActions = await executeFollowUpActions(
-          this.config.monitorRepo,
+        const planned = buildFollowUpActions(finding, triage, this.config, fixResult);
+        let executedActions: PlannedAction[] = planned;
+        if (
+          this.config.postGithubActions &&
+          this.github.replyToReviewComment &&
+          this.github.createIssueComment
+        ) {
+          executedActions = await executeFollowUpActions(
+            this.config.monitorRepo,
+            pr.number,
+            planned,
+            {
+              replyToReviewComment: this.github.replyToReviewComment.bind(this.github),
+              createIssueComment: this.github.createIssueComment.bind(this.github),
+            },
+            true,
+          );
+        }
+
+        fixResult = { ...fixResult, actions: executedActions };
+        fixes.push(fixResult);
+
+        await this.state.recordFindingResult(
           pr.number,
-          planned,
-          {
-            replyToReviewComment: this.github.replyToReviewComment.bind(this.github),
-            createIssueComment: this.github.createIssueComment.bind(this.github),
-          },
-          true,
+          pr.headSha,
+          finding.findingId,
+          triage,
+          fixResult,
         );
+        await this.state.save();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[PR #${pr.number}] Failed to process finding ${finding.findingId}: ${message}`);
+        failedFindings.push({ findingId: finding.findingId, error: message });
       }
+    }
 
-      fixResult = { ...fixResult, actions: executedActions };
-      fixes.push(fixResult);
-
-      this.state.recordFindingResult(pr.number, pr.headSha, finding.findingId, triage, fixResult);
-      this.state.save();
+    // If all findings failed on a brand new PR or headSha change, still record lastCheckedAt without marking failed findings processed.
+    if (triaged.length === 0) {
+      await this.state.touchPr(pr.number, pr.headSha);
+      await this.state.save();
     }
 
     return {
       prNumber: pr.number,
       prTitle: pr.title,
       prUrl: pr.url,
+      headSha: pr.headSha,
+      headShaChanged,
       totalFindings: findings.length,
-      newFindings: newFindings.length,
+      newFindings: findingsToProcess.length,
+      retriagedFindings,
       postGithubActions: this.config.postGithubActions,
       triaged,
       fixes,
+      failedFindings,
     };
   }
 
@@ -157,6 +210,7 @@ export class PrMonitorOrchestrator {
   }
 
   async runSweep(): Promise<PrRunSummary[]> {
+    await this.state.init?.();
     const prs = await this.github.listOpenJsAutoPrs(
       this.config.monitorRepo,
       this.config.monitorPrLimit,
@@ -177,16 +231,25 @@ export class PrMonitorOrchestrator {
 
   async runMonitorLoop(signal?: AbortSignal): Promise<void> {
     console.log(
-      `Starting long-running JS AutoPR monitor on ${this.config.monitorRepo} (interval=${this.config.monitorIntervalMs}ms, dryRun=${this.config.dryRun})`,
+      `Starting long-running JS AutoPR monitor on ${this.config.monitorRepo} (interval=${this.config.monitorIntervalMs}ms, dryRun=${this.config.dryRun}, postGithubActions=${this.config.postGithubActions})`,
     );
 
     while (!signal?.aborted) {
       const startedAt = new Date().toISOString();
-      const summaries = await this.runSweep();
-      const newCount = summaries.reduce((sum, item) => sum + item.newFindings, 0);
-      console.log(
-        `[${startedAt}] Sweep complete: ${summaries.length} open JS AutoPRs checked, ${newCount} new findings processed.`,
-      );
+      try {
+        const summaries = await this.runSweep();
+        for (const summary of summaries) {
+          console.log(formatSummary(summary));
+        }
+        const newCount = summaries.reduce((sum, item) => sum + item.newFindings, 0);
+        const failedCount = summaries.reduce((sum, item) => sum + item.failedFindings.length, 0);
+        console.log(
+          `[${startedAt}] Sweep complete: ${summaries.length} open JS AutoPRs checked, ${newCount} new/retriaged findings processed${failedCount > 0 ? `, ${failedCount} failed` : ""}.`,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[${startedAt}] Monitor sweep failed: ${message}`);
+      }
 
       if (signal?.aborted) {
         break;
@@ -211,37 +274,50 @@ export function formatSummary(summary: PrRunSummary): string {
   const modeLabel = summary.postGithubActions
     ? "LIVE (GitHub actions applied)"
     : "PREVIEW (no GitHub comments posted; pass --apply or POST_GITHUB_ACTIONS=true to post)";
+  const retriageNote =
+    summary.retriagedFindings > 0 ? `, ${summary.retriagedFindings} re-triaged on headSha change` : "";
   const lines = [
     `PR #${summary.prNumber}: ${summary.prTitle}`,
     `  URL: ${summary.prUrl}`,
+    `  Head SHA: ${summary.headSha.slice(0, 12)}${summary.headShaChanged ? " (updated)" : ""}`,
     `  Mode: ${modeLabel}`,
-    `  Findings: ${summary.totalFindings} total, ${summary.newFindings} new`,
+    `  Findings: ${summary.totalFindings} total, ${summary.newFindings} to process${retriageNote}`,
   ];
 
-  if (summary.triaged.length === 0) {
+  if (summary.triaged.length === 0 && summary.failedFindings.length === 0) {
     lines.push("  Actions: none (no new findings)");
     return lines.join("\n");
   }
 
-  lines.push("  Action Summary:");
-  for (const triage of summary.triaged) {
-    const fix = summary.fixes.find((item) => item.findingId === triage.findingId);
-    lines.push(
-      `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} escalation=${triage.needsHumanEscalation}`,
-    );
-    const actions = fix?.actions ?? [];
-    for (const action of actions) {
-      const stateTag = action.executed ? "APPLIED" : "PLANNED";
-      lines.push(`      [${stateTag} ${action.kind}] ${action.summary}`);
-      if (action.commentBody) {
-        const preview = action.commentBody.replace(/\r?\n/g, " | ");
-        lines.push(`        Comment: ${preview}`);
-      }
-      if (action.postedUrl) {
-        lines.push(`        Posted: ${action.postedUrl}`);
+  if (summary.triaged.length > 0) {
+    lines.push("  Action Summary:");
+    for (const triage of summary.triaged) {
+      const fix = summary.fixes.find((item) => item.findingId === triage.findingId);
+      lines.push(
+        `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} escalation=${triage.needsHumanEscalation}`,
+      );
+      const actions = fix?.actions ?? [];
+      for (const action of actions) {
+        const stateTag = action.executed ? "APPLIED" : "PLANNED";
+        lines.push(`      [${stateTag} ${action.kind}] ${action.summary}`);
+        if (action.commentBody) {
+          const preview = action.commentBody.replace(/\r?\n/g, " | ");
+          lines.push(`        Comment: ${preview}`);
+        }
+        if (action.postedUrl) {
+          lines.push(`        Posted: ${action.postedUrl}`);
+        }
       }
     }
   }
+
+  if (summary.failedFindings.length > 0) {
+    lines.push("  Failed Findings (will retry on next sweep):");
+    for (const failure of summary.failedFindings) {
+      lines.push(`  - ${failure.findingId}: ${failure.error}`);
+    }
+  }
+
   return lines.join("\n");
 }
 

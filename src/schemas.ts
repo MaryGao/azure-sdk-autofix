@@ -24,6 +24,7 @@ export const ReviewFindingSchema = z.object({
   kind: FindingKindSchema,
   author: z.string().min(1),
   commentId: z.number().int().positive(),
+  reviewId: z.number().int().positive().optional(),
   path: z.string().optional(),
   line: z.number().int().positive().optional(),
   body: z.string().min(1),
@@ -114,6 +115,7 @@ export const PrStateRecordSchema = z.object({
   headSha: z.string(),
   lastCheckedAt: z.string(),
   processedFindingIds: z.array(z.string()),
+  findingHeadShas: z.record(z.string(), z.string()).default({}),
   triageResults: z.record(z.string(), TriageResultSchema),
   fixResults: z.record(z.string(), FixDispatchResultSchema),
 });

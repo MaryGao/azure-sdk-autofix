@@ -9,7 +9,7 @@ import {
 import { createFoundryClient } from "./foundry.js";
 import { GitHubClient } from "./github.js";
 import { formatSummary, PrMonitorOrchestrator } from "./orchestrator.js";
-import { FileStateStore } from "./state.js";
+import { createStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
@@ -84,7 +84,7 @@ async function main(): Promise<void> {
   }
 
   const github = new GitHubClient(config.githubToken);
-  const state = new FileStateStore(config.stateFile);
+  const state = createStateStore(config);
   const orchestrator = new PrMonitorOrchestrator(config, github, foundry, state);
 
   if (command === "pr") {
