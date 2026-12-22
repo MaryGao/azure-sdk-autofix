@@ -1,0 +1,100 @@
+import { z } from "zod";
+
+export const FindingSourceSchema = z.enum([
+  "copilot-code-review",
+  "agentic-workflow",
+  "human",
+  "other",
+]);
+
+export const FindingKindSchema = z.enum([
+  "review",
+  "review_comment",
+  "issue_comment",
+]);
+
+export const ReviewFindingSchema = z.object({
+  findingId: z.string().min(1),
+  repo: z.string().min(1),
+  prNumber: z.number().int().positive(),
+  prTitle: z.string(),
+  prUrl: z.string().url(),
+  headSha: z.string().min(1),
+  source: FindingSourceSchema,
+  kind: FindingKindSchema,
+  author: z.string().min(1),
+  commentId: z.number().int().positive(),
+  path: z.string().optional(),
+  line: z.number().int().positive().optional(),
+  body: z.string().min(1),
+  createdAt: z.string().min(1),
+  url: z.string().url(),
+});
+
+export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
+
+export const TriageVerdictSchema = z.enum([
+  "confirmed_issue",
+  "false_positive",
+  "undetermined",
+]);
+
+export const DefectOwnerSchema = z.enum([
+  "spec",
+  "codegen",
+  "sdk",
+  "tooling",
+  "unknown",
+]);
+
+export const TriageResultSchema = z.object({
+  findingId: z.string().min(1),
+  verdict: TriageVerdictSchema,
+  confidence: z.enum(["high", "medium", "low"]),
+  owner: DefectOwnerSchema,
+  evidence: z.string().min(1),
+  fixTarget: z.string().optional(),
+  validationPlan: z.string().optional(),
+  needsHumanEscalation: z.boolean(),
+  escalationReason: z.string().optional(),
+  reviewImprovementCandidate: z.string().optional(),
+});
+
+export type TriageResult = z.infer<typeof TriageResultSchema>;
+export type DefectOwner = z.infer<typeof DefectOwnerSchema>;
+
+export const FixDispatchStatusSchema = z.enum([
+  "dispatched",
+  "skipped",
+  "escalated",
+  "dry_run",
+]);
+
+export const FixDispatchResultSchema = z.object({
+  findingId: z.string().min(1),
+  status: FixDispatchStatusSchema,
+  owner: DefectOwnerSchema,
+  targetRepo: z.string().optional(),
+  draftPrUrl: z.string().url().optional(),
+  reason: z.string().min(1),
+});
+
+export type FixDispatchResult = z.infer<typeof FixDispatchResultSchema>;
+
+export const PrStateRecordSchema = z.object({
+  prNumber: z.number().int().positive(),
+  headSha: z.string(),
+  lastCheckedAt: z.string(),
+  processedFindingIds: z.array(z.string()),
+  triageResults: z.record(z.string(), TriageResultSchema),
+  fixResults: z.record(z.string(), FixDispatchResultSchema),
+});
+
+export type PrStateRecord = z.infer<typeof PrStateRecordSchema>;
+
+export const MonitorStateSchema = z.object({
+  version: z.literal(1),
+  prs: z.record(z.string(), PrStateRecordSchema),
+});
+
+export type MonitorState = z.infer<typeof MonitorStateSchema>;
