@@ -45,6 +45,7 @@ export const DefectOwnerSchema = z.enum([
   "codegen",
   "sdk",
   "tooling",
+  "service_team",
   "none",
   "unknown",
 ]);
@@ -78,6 +79,8 @@ export const FixDispatchResultSchema = z.object({
   owner: DefectOwnerSchema,
   targetRepo: z.string().optional(),
   draftPrUrl: z.string().url().optional(),
+  linkedIssueUrl: z.string().url().optional(),
+  prReplyComment: z.string().optional(),
   reason: z.string().min(1),
 });
 

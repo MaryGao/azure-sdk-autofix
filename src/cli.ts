@@ -1,12 +1,16 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { loadConfig } from "./config.js";
 import { createFoundryClient } from "./foundry.js";
 import { GitHubClient } from "./github.js";
 import { formatSummary, PrMonitorOrchestrator } from "./orchestrator.js";
+import { DefectOwner, ReviewFinding, TriageVerdictSchema } from "./schemas.js";
 import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
   npm run dev -- setup-agents        Register Triage and Fix agents in Microsoft Foundry
+  npm run dev -- eval                Evaluate live Foundry Triage Agent against golden test cases
   npm run dev -- pr <prNumber>       Collect and triage findings for a single PR
   npm run dev -- monitor --once      Run one sweep across open JS AutoPRs
   npm run dev -- monitor             Run the continuous long-running PR monitor`);
@@ -26,6 +30,55 @@ async function main(): Promise<void> {
     const registered = await foundry.setupAgents();
     for (const agent of registered) {
       console.log(`Registered Foundry agent: ${agent.name} (version ${agent.version})`);
+    }
+    return;
+  }
+
+  if (command === "eval") {
+    const fixturePath = path.resolve(process.cwd(), "test/fixtures/triage-cases.json");
+    const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as Array<{
+      caseId: string;
+      prNumber: number;
+      prTitle: string;
+      prUrl: string;
+      headSha: string;
+      finding: ReviewFinding;
+      expected: {
+        verdict: ReturnType<typeof TriageVerdictSchema.parse>;
+        owner?: DefectOwner;
+        needsHumanEscalation: boolean;
+      };
+    }>;
+
+    let passed = 0;
+    for (const item of cases) {
+      const result = await foundry.triageFinding(item.finding, {
+        pr: {
+          number: item.prNumber,
+          title: item.prTitle,
+          url: item.prUrl,
+          headSha: item.headSha,
+          author: "azure-sdk-automation[bot]",
+          labels: ["Mgmt"],
+          body: "",
+        },
+        changedFiles: item.finding.path ? [item.finding.path] : [],
+      });
+
+      const verdictOk = result.verdict === item.expected.verdict;
+      const ownerOk = item.expected.owner ? result.owner === item.expected.owner : true;
+      const escalationOk = result.needsHumanEscalation === item.expected.needsHumanEscalation;
+      const ok = verdictOk && ownerOk && escalationOk;
+      if (ok) {
+        passed++;
+      }
+      console.log(
+        `${ok ? "PASS" : "FAIL"} ${item.caseId}: got (verdict=${result.verdict}, owner=${result.owner}, esc=${result.needsHumanEscalation}) | expected (verdict=${item.expected.verdict}, owner=${item.expected.owner ?? "*"}, esc=${item.expected.needsHumanEscalation})`,
+      );
+    }
+    console.log(`\nLive Foundry eval score: ${passed}/${cases.length}`);
+    if (passed < cases.length) {
+      process.exitCode = 1;
     }
     return;
   }

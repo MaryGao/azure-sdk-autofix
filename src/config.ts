@@ -17,6 +17,8 @@ export interface AppConfig {
   foundryApiKey?: string;
   dryRun: boolean;
   enabledFixOwners: Set<DefectOwner>;
+  escalationMention: string;
+  toolingEpicIssue: string;
 }
 
 function loadDotEnv(cwd: string): void {
@@ -71,7 +73,12 @@ function parseEnabledOwners(raw: string | undefined): Set<DefectOwner> {
       continue;
     }
     const parsed = DefectOwnerSchema.safeParse(trimmed);
-    if (!parsed.success || parsed.data === "unknown" || parsed.data === "none") {
+    if (
+      !parsed.success ||
+      parsed.data === "unknown" ||
+      parsed.data === "none" ||
+      parsed.data === "service_team"
+    ) {
       throw new Error(`Invalid ENABLED_FIX_OWNERS entry: "${trimmed}"`);
     }
     owners.add(parsed.data);
@@ -104,5 +111,7 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     foundryApiKey: process.env.FOUNDRY_API_KEY?.trim() || undefined,
     dryRun,
     enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS),
+    escalationMention: (process.env.ESCALATION_MENTION ?? "@MaryGao").trim(),
+    toolingEpicIssue: (process.env.TOOLING_EPIC_ISSUE ?? "Azure/azure-sdk-for-js#41193").trim(),
   };
 }

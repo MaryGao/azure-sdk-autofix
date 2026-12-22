@@ -1,0 +1,302 @@
+[
+  {
+    "caseId": "pr-41191-copilot-overview",
+    "prNumber": 41191,
+    "prTitle": "[AutoPR @azure-arm-containerservice]-generated-from-SDK Generation - JS-7208517",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+    "headSha": "b4e8f82daa91a96b81c950aa23a9893615b181dc",
+    "finding": {
+      "findingId": "review:6451136742",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41191,
+      "prTitle": "[AutoPR @azure-arm-containerservice]-generated-from-SDK Generation - JS-7208517",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+      "headSha": "b4e8f82daa91a96b81c950aa23a9893615b181dc",
+      "source": "copilot-code-review",
+      "kind": "review",
+      "author": "copilot-pull-request-reviewer[bot]",
+      "commentId": 6451136742,
+      "body": "<!-- ccr-overview-v2 -->\n\n### 🔵 Needs a closer look\n\nThe available diffs cover only part of the regeneration, leaving consistency and compatibility unverified, with no concrete defect reported.",
+      "createdAt": "2026-12-22T00:47:45Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41191#pullrequestreview-6451136742"
+    },
+    "expected": {
+      "verdict": "no_issue",
+      "owner": "none",
+      "needsHumanEscalation": false,
+      "notes": "Overview-only review with no concrete defect reported."
+    }
+  },
+  {
+    "caseId": "pr-41191-agentic-lgtm",
+    "prNumber": 41191,
+    "prTitle": "[AutoPR @azure-arm-containerservice]-generated-from-SDK Generation - JS-7208517",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+    "headSha": "b4e8f82daa91a96b81c950aa23a9893615b181dc",
+    "finding": {
+      "findingId": "review:6452019097",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41191,
+      "prTitle": "[AutoPR @azure-arm-containerservice]-generated-from-SDK Generation - JS-7208517",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+      "headSha": "b4e8f82daa91a96b81c950aa23a9893615b181dc",
+      "source": "agentic-workflow",
+      "kind": "review",
+      "author": "github-actions[bot]",
+      "commentId": 6452019097,
+      "body": "The public API changes are additive against stable `25.8.0`, and I found no tooling or API design issues in `@azure/arm-containerservice`.",
+      "createdAt": "2026-12-22T02:26:34Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41191#pullrequestreview-6452019097"
+    },
+    "expected": {
+      "verdict": "no_issue",
+      "owner": "none",
+      "needsHumanEscalation": false,
+      "notes": "Clean LGTM summary."
+    }
+  },
+  {
+    "caseId": "pr-41189-readonly-breaking-changelog-tool",
+    "prNumber": 41189,
+    "prTitle": "[AutoPR @azure-arm-machinelearning]-generated-from-SDK Generation - JS-7207940",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+    "headSha": "d4bc366a39159dfa69b749eded1e470774179533",
+    "finding": {
+      "findingId": "review_comment:5008137223",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41189,
+      "prTitle": "[AutoPR @azure-arm-machinelearning]-generated-from-SDK Generation - JS-7207940",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+      "headSha": "d4bc366a39159dfa69b749eded1e470774179533",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 5008137223,
+      "path": "sdk/machinelearning/arm-machinelearning/src/models/models.ts",
+      "line": 2799,
+      "body": "Making `provisioningState` readonly is a source-breaking change: existing assignments to this property now fail to compile. The same change affects `RegistryPrivateEndpointConnectionProperties`, but the 4.1.0 changelog lists only additions.",
+      "createdAt": "2026-12-22T01:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41189#discussion_r5008137223"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "tooling",
+      "needsHumanEscalation": false,
+      "linkedIssues": [
+        "https://github.com/Azure/azure-sdk-for-js/issues/41194",
+        "https://github.com/Azure/azure-sdk-for-js/issues/41195"
+      ],
+      "notes": "Real breaking change released as 4.1.0 without major bump / Breaking Changes entry (changelog tool issue #41195); review agent should also consume breaking-change approval status (#41194). Reply on PR and link tracking issue."
+    }
+  },
+  {
+    "caseId": "pr-41155-copilot-lgtm",
+    "prNumber": 41155,
+    "prTitle": "[AutoPR @azure-arm-cognitiveservices]-generated-from-SDK Generation - JS-7197080",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41155",
+    "headSha": "0000000000000000000000000000000000041155",
+    "finding": {
+      "findingId": "review:6361545138",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41155,
+      "prTitle": "[AutoPR @azure-arm-cognitiveservices]-generated-from-SDK Generation - JS-7197080",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41155",
+      "headSha": "0000000000000000000000000000000000041155",
+      "source": "copilot-code-review",
+      "kind": "review",
+      "author": "copilot-pull-request-reviewer[bot]",
+      "commentId": 6361545138,
+      "body": "<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nNo actionable issues were found in the reviewed changes.\n\n**No open issues** 🎉",
+      "createdAt": "2026-12-16T00:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41155#pullrequestreview-6361545138"
+    },
+    "expected": {
+      "verdict": "no_issue",
+      "owner": "none",
+      "needsHumanEscalation": false,
+      "notes": "Clean approval recommended summary."
+    }
+  },
+  {
+    "caseId": "pr-41155-beta-same-api-version-fp",
+    "prNumber": 41155,
+    "prTitle": "[AutoPR @azure-arm-cognitiveservices]-generated-from-SDK Generation - JS-7197080",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41155",
+    "headSha": "0000000000000000000000000000000000041155",
+    "finding": {
+      "findingId": "review_comment:4938828812",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41155,
+      "prTitle": "[AutoPR @azure-arm-cognitiveservices]-generated-from-SDK Generation - JS-7197080",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41155",
+      "headSha": "0000000000000000000000000000000000041155",
+      "source": "agentic-workflow",
+      "kind": "review_comment",
+      "author": "github-actions[bot]",
+      "commentId": 4938828812,
+      "path": "sdk/cognitiveservices/arm-cognitiveservices/metadata.json",
+      "line": 3,
+      "body": "🔴 **Tool Issue** — `metadata.json:3`\n\n`@azure/arm-cognitiveservices` moves from `9.1.0-beta.1` to `9.1.0-beta.2`, but both target `2026-11-15-preview`. The API version for this release must be strictly newer than the one already in the package.",
+      "createdAt": "2026-12-16T01:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41155#discussion_r4938828812"
+    },
+    "expected": {
+      "verdict": "false_positive",
+      "owner": "tooling",
+      "needsHumanEscalation": false,
+      "linkedIssues": [
+        "https://github.com/Azure/azure-sdk-for-js/issues/41196"
+      ],
+      "notes": "Beta-to-beta releases on the same preview api-version are acceptable; review agent rule api-version-not-newer is too strict (#41196)."
+    }
+  },
+  {
+    "caseId": "pr-41149-identity-null-removal-human",
+    "prNumber": 41149,
+    "prTitle": "[AutoPR @azure-arm-dell-storage]-generated-from-SDK Generation - JS-7189326",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41149",
+    "headSha": "0000000000000000000000000000000000041149",
+    "finding": {
+      "findingId": "review_comment:4932998395",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41149,
+      "prTitle": "[AutoPR @azure-arm-dell-storage]-generated-from-SDK Generation - JS-7189326",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41149",
+      "headSha": "0000000000000000000000000000000000041149",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 4932998395,
+      "path": "sdk/dell/arm-dell-storage/src/models/liftrBase/storage/models.ts",
+      "line": 194,
+      "body": "Removing `| null` prevents TypeScript callers from passing `userAssignedIdentities: { [identityResourceId]: null }` to `fileSystems.update()` to detach an individual identity. Restore nullable dictionary values in the TypeSpec update model and regenerate the SDK.",
+      "createdAt": "2026-12-16T00:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41149#discussion_r4932998395"
+    },
+    "expected": {
+      "verdict": "undetermined",
+      "needsHumanEscalation": true,
+      "notes": "Requires human investigation (@MaryGao)."
+    }
+  },
+  {
+    "caseId": "pr-41149-resterror-changelog-human",
+    "prNumber": 41149,
+    "prTitle": "[AutoPR @azure-arm-dell-storage]-generated-from-SDK Generation - JS-7189326",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41149",
+    "headSha": "0000000000000000000000000000000000041149",
+    "finding": {
+      "findingId": "review_comment:4938829959",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41149,
+      "prTitle": "[AutoPR @azure-arm-dell-storage]-generated-from-SDK Generation - JS-7189326",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41149",
+      "headSha": "0000000000000000000000000000000000041149",
+      "source": "agentic-workflow",
+      "kind": "review_comment",
+      "author": "github-actions[bot]",
+      "commentId": 4938829959,
+      "path": "sdk/dell/arm-dell-storage/CHANGELOG.md",
+      "line": 12,
+      "body": "🔴 **Tool Issue** — `CHANGELOG.md:12`\n\nThe package root now exports `RestError` and `isRestError`, but neither addition is listed in the `2.0.0-beta.1` changelog entry.",
+      "createdAt": "2026-12-16T01:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41149#discussion_r4938829959"
+    },
+    "expected": {
+      "verdict": "undetermined",
+      "needsHumanEscalation": true,
+      "notes": "Requires human investigation (@MaryGao)."
+    }
+  },
+  {
+    "caseId": "pr-41103-agentic-lgtm",
+    "prNumber": 41103,
+    "prTitle": "[AutoPR @azure-arm-maps]-generated-from-SDK Generation - JS-7164392",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41103",
+    "headSha": "0000000000000000000000000000000000041103",
+    "finding": {
+      "findingId": "review:6290619220",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41103,
+      "prTitle": "[AutoPR @azure-arm-maps]-generated-from-SDK Generation - JS-7164392",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41103",
+      "headSha": "0000000000000000000000000000000000041103",
+      "source": "agentic-workflow",
+      "kind": "review",
+      "author": "github-actions[bot]",
+      "commentId": 6290619220,
+      "body": "No API design issues found; the API surface and tooling output look good (api-version 2026-12-01 is newer than the existing 2025-10-01-preview).",
+      "createdAt": "2026-12-10T01:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41103#pullrequestreview-6290619220"
+    },
+    "expected": {
+      "verdict": "no_issue",
+      "owner": "none",
+      "needsHumanEscalation": false,
+      "notes": "Clean LGTM summary."
+    }
+  },
+  {
+    "caseId": "pr-41103-generated-context-scopes-fp",
+    "prNumber": 41103,
+    "prTitle": "[AutoPR @azure-arm-maps]-generated-from-SDK Generation - JS-7164392",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41103",
+    "headSha": "0000000000000000000000000000000000041103",
+    "finding": {
+      "findingId": "review_comment:4866090681",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41103,
+      "prTitle": "[AutoPR @azure-arm-maps]-generated-from-SDK Generation - JS-7164392",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41103",
+      "headSha": "0000000000000000000000000000000000041103",
+      "source": "copilot-code-review",
+      "kind": "review_comment",
+      "author": "Copilot",
+      "commentId": 4866090681,
+      "path": "sdk/maps/arm-maps/src/api/azureMapsManagementContext.ts",
+      "line": 52,
+      "body": "When `cloudSetting` selects Azure US Government or China and `credentials.scopes` is omitted, requests still target the sovereign endpoint, but this now requests a public-Azure ARM token.",
+      "createdAt": "2026-12-10T00:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41103#discussion_r4866090681"
+    },
+    "expected": {
+      "verdict": "false_positive",
+      "owner": "tooling",
+      "needsHumanEscalation": false,
+      "linkedIssues": [
+        "https://github.com/Azure/azure-sdk-for-js/issues/41197"
+      ],
+      "notes": "Generally do not comment on generated code except major bugs (#41197)."
+    }
+  },
+  {
+    "caseId": "pr-41092-frequent-major-breaking-service-team",
+    "prNumber": 41092,
+    "prTitle": "[AutoPR @azure-arm-containerinstance]-generated-from-SDK Generation - JS-7163040",
+    "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41092",
+    "headSha": "0000000000000000000000000000000000041092",
+    "finding": {
+      "findingId": "review_comment:4865585040",
+      "repo": "Azure/azure-sdk-for-js",
+      "prNumber": 41092,
+      "prTitle": "[AutoPR @azure-arm-containerinstance]-generated-from-SDK Generation - JS-7163040",
+      "prUrl": "https://github.com/Azure/azure-sdk-for-js/pull/41092",
+      "headSha": "0000000000000000000000000000000000041092",
+      "source": "agentic-workflow",
+      "kind": "review_comment",
+      "author": "github-actions[bot]",
+      "commentId": 4865585040,
+      "path": "sdk/containerinstance/arm-containerinstance/CHANGELOG.md",
+      "line": 9,
+      "body": "🔴 **Design Concern (Unverifiable/Unapproved breaking change)** — `Interface AzureFileVolume no longer has parameter userAssignedIdentityClientId` (renamed to `userManagedIdentityClientId`). This stable major release (11.0.0, <6 months after 10.0.0) has a breaking change that is not listed in `sdk-suppressions.yaml`.",
+      "createdAt": "2026-12-09T01:00:00Z",
+      "url": "https://github.com/Azure/azure-sdk-for-js/pull/41092#discussion_r4865585040"
+    },
+    "expected": {
+      "verdict": "confirmed_issue",
+      "owner": "service_team",
+      "needsHumanEscalation": true,
+      "notes": "Valid concern requiring service team attention and spec-level breaking-change approval check."
+    }
+  }
+]

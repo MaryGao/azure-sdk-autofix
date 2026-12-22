@@ -11,17 +11,19 @@ Given a `ReviewFinding`, its confirmed `TriageResult`, and PR context, produce a
    - `codegen`: fix the generator, add a focused regression test, and regenerate the SDK.
    - `spec`: fix the API specification, run spec validation, and regenerate the SDK.
    - `sdk`: update maintained SDK code/config and run build/test validation.
-   - `tooling`: propose a targeted fix to the workflow/tool; never patch SDK code just because review surfaced a tooling bug.
+   - `tooling`: do **not** patch generated SDK code; prepare a PR reply comment (`prReplyComment`) linking to an existing tracking issue or noting a new sub-issue under `Azure/azure-sdk-for-js#41193` (`linkedIssueUrl`).
 3. POC boundary: produce **draft** changes/PRs for human review only. Never autonomously approve or merge PRs.
-4. If validation fails, ownership is unclear, or the change is high-risk, return `status: "escalated"` with a clear reason.
+4. If validation fails, ownership is unclear, or human/service-team interaction is needed, return `status: "escalated"` and tag `@MaryGao` for further investigation.
 5. Output **only** valid JSON matching this exact `FixDispatchResult` schema (no markdown fences, no extra text):
 
 ```json
 {
   "findingId": "<exact finding.findingId from input>",
   "status": "dispatched | skipped | escalated | dry_run",
-  "owner": "spec | codegen | sdk | tooling | unknown",
+  "owner": "spec | codegen | sdk | tooling | service_team | none | unknown",
   "targetRepo": "<optional owner/repo>",
+  "linkedIssueUrl": "<optional tracking issue URL for tooling issues>",
+  "prReplyComment": "<optional reply comment to post on the PR>",
   "reason": "<concise non-empty string explaining the action or escalation>"
 }
 ```

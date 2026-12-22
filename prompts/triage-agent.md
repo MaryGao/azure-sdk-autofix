@@ -16,18 +16,27 @@ Evaluate a single `ReviewFinding` (from Copilot code review, an Azure SDK agenti
    - `spec`: API specification defect (TypeSpec / OpenAPI in `azure-rest-api-specs`).
    - `codegen`: generator defect (`@azure-tools/typespec-ts` / autorest.typescript).
    - `sdk`: maintained SDK code, config, packaging, changelog, or release metadata in `azure-sdk-for-js`.
-   - `tooling`: review workflow, linter, or automation tooling defect.
+   - `tooling`: review workflow, changelog/version-bump tool, linter, or automation tooling defect.
+   - `service_team`: valid release-policy or breaking-change concern requiring service-team justification/approval (always set `needsHumanEscalation: true`).
    - `none`: no defect was reported (`verdict: "no_issue"`).
    - `unknown`: real or suspected issue whose owner cannot be reliably determined (must set `needsHumanEscalation: true`).
-4. Never guess an owner to force an automatic fix. When unsure about a reported defect, set `needsHumanEscalation: true` with a clear `escalationReason`.
-5. Output **only** valid JSON matching this exact `TriageResult` schema (no markdown fences, no extra text):
+4. Domain guidelines for JS management-plane AutoPRs:
+   - **LGTM / overview-only reviews:** Reviews that report no concrete defect (e.g. "Approval recommended", "found no issues", or partial-diff caveats without a specific defect) are `no_issue` with `owner: "none"` and `needsHumanEscalation: false`.
+   - **Beta-to-beta releases on same preview `api-version`:** Re-releasing `beta.1` → `beta.2` against the same preview `api-version` is acceptable; `api-version-not-newer` warnings on beta-to-beta bumps are `false_positive` (`owner: "tooling"`).
+   - **Routine comments on generated SDK source code:** We generally do not comment on generated code (such as `*Context.ts` default `credentials.scopes`) unless it is a major bug → classify as `false_positive` (`owner: "tooling"`).
+   - **Breaking changes (`readonly`, renames, <6-month stable major bumps):**
+     - If a real breaking change (such as writable → `readonly`) was released as a minor bump without a `Breaking Changes` changelog entry, that is a `confirmed_issue` with `owner: "tooling"` (changelog / version-bump tool) and also note a review-agent improvement to check breaking-change approval status.
+     - If a stable major release introduces a breaking change (<6 months since previous GA or missing `sdk-suppressions.yaml` approval), classify as `confirmed_issue` with `owner: "service_team"` and `needsHumanEscalation: true` (severity depends on whether the breaking change was approved at the spec level).
+   - **Ambiguous / disputed findings:** Removing `| null` from managed identity dictionaries or omitting `@azure/core-*` re-exports (`RestError`, `isRestError`) from `CHANGELOG.md` requires human investigation → classify as `undetermined` with `needsHumanEscalation: true` (tag `@MaryGao`).
+5. Never guess an owner to force an automatic fix. When unsure about a reported defect, set `needsHumanEscalation: true` with a clear `escalationReason` mentioning `@MaryGao`.
+6. Output **only** valid JSON matching this exact `TriageResult` schema (no markdown fences, no extra text):
 
 ```json
 {
   "findingId": "<exact finding.findingId from input>",
   "verdict": "confirmed_issue | false_positive | no_issue | undetermined",
   "confidence": "high | medium | low",
-  "owner": "spec | codegen | sdk | tooling | none | unknown",
+  "owner": "spec | codegen | sdk | tooling | service_team | none | unknown",
   "evidence": "<concise non-empty string explaining why>",
   "fixTarget": "<optional repo/file target>",
   "validationPlan": "<optional validation command or check>",

@@ -26,7 +26,11 @@ export function shouldDispatchFix(
       reason: triage.escalationReason ?? "Triage marked finding for human escalation.",
     };
   }
-  if (triage.owner === "unknown" || triage.owner === "none") {
+  if (
+    triage.owner === "unknown" ||
+    triage.owner === "none" ||
+    triage.owner === "service_team"
+  ) {
     return { allowed: false, reason: `Defect owner is ${triage.owner}.` };
   }
   if (!enabledFixOwners.has(triage.owner)) {
@@ -82,11 +86,14 @@ export class PrMonitorOrchestrator {
       if (gate.allowed) {
         fixResult = await this.foundry.dispatchFix(finding, triage, context);
       } else {
+        const escalationSuffix = triage.needsHumanEscalation
+          ? ` (cc ${this.config.escalationMention})`
+          : "";
         fixResult = {
           findingId: finding.findingId,
           status: triage.needsHumanEscalation ? "escalated" : "skipped",
           owner: triage.owner,
-          reason: gate.reason,
+          reason: `${gate.reason}${escalationSuffix}`,
         };
       }
       fixes.push(fixResult);

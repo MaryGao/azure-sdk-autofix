@@ -39,6 +39,8 @@ function makeConfig(stateFile: string): AppConfig {
     foundryModelDeployment: "gpt-4.1",
     dryRun: false,
     enabledFixOwners: new Set(["sdk"]),
+    escalationMention: "@MaryGao",
+    toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
   };
 }
 

@@ -76,7 +76,7 @@ export function isJsMgmtAutoPr(pr: Pick<PullRequestSummary, "author" | "title" |
 }
 
 export function classifyFindingSource(author: string): ReviewFinding["source"] {
-  if (author === "copilot-pull-request-reviewer[bot]") {
+  if (author === "copilot-pull-request-reviewer[bot]" || author === "Copilot") {
     return "copilot-code-review";
   }
   if (author === "github-actions[bot]") {
