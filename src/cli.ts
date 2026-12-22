@@ -6,6 +6,7 @@ import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
+  npm run dev -- setup-agents        Register Triage and Fix agents in Microsoft Foundry
   npm run dev -- pr <prNumber>       Collect and triage findings for a single PR
   npm run dev -- monitor --once      Run one sweep across open JS AutoPRs
   npm run dev -- monitor             Run the continuous long-running PR monitor`);
@@ -19,8 +20,17 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
-  const github = new GitHubClient(config.githubToken);
   const foundry = createFoundryClient(config);
+
+  if (command === "setup-agents") {
+    const registered = await foundry.setupAgents();
+    for (const agent of registered) {
+      console.log(`Registered Foundry agent: ${agent.name} (version ${agent.version})`);
+    }
+    return;
+  }
+
+  const github = new GitHubClient(config.githubToken);
   const state = new FileStateStore(config.stateFile);
   const orchestrator = new PrMonitorOrchestrator(config, github, foundry, state);
 

@@ -33,15 +33,22 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "Ensuring resource group '$ResourceGroup' in '$Location'..."
 az group create --name $ResourceGroup --location $Location --output none
+if ($LASTEXITCODE -ne 0) {
+  throw "Failed to create or access resource group '$ResourceGroup'."
+}
 
 $bicepFile = Join-Path $PSScriptRoot "foundry.bicep"
 Write-Host "Deploying Microsoft Foundry resource, project '$ProjectName', and model '$ModelName'..."
-$outputs = az deployment group create `
+$rawOutputs = az deployment group create `
   --resource-group $ResourceGroup `
   --template-file $bicepFile `
   --parameters projectName=$ProjectName modelName=$ModelName modelVersion=$ModelVersion principalId=$principalId `
   --query "properties.outputs" `
-  -o json | ConvertFrom-Json
+  -o json
+if ($LASTEXITCODE -ne 0) {
+  throw "Bicep deployment failed."
+}
+$outputs = $rawOutputs | ConvertFrom-Json
 
 $endpoint = $outputs.foundryProjectEndpoint.value
 $deploymentName = $outputs.modelDeploymentName.value

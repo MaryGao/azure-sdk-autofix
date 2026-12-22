@@ -18,4 +18,19 @@ Evaluate a single `ReviewFinding` (from Copilot code review, an Azure SDK agenti
    - `tooling`: review workflow, linter, or automation tooling defect.
    - `unknown`: real issue whose owner cannot be reliably determined (must set `needsHumanEscalation: true`).
 4. Never guess an owner to force an automatic fix. When unsure, set `needsHumanEscalation: true` with a clear `escalationReason`.
-5. Output **only** valid JSON matching the `TriageResult` schema.
+5. Output **only** valid JSON matching this exact `TriageResult` schema (no markdown fences, no extra text):
+
+```json
+{
+  "findingId": "<exact finding.findingId from input>",
+  "verdict": "confirmed_issue | false_positive | undetermined",
+  "confidence": "high | medium | low",
+  "owner": "spec | codegen | sdk | tooling | unknown",
+  "evidence": "<concise non-empty string explaining why>",
+  "fixTarget": "<optional repo/file target>",
+  "validationPlan": "<optional validation command or check>",
+  "needsHumanEscalation": true,
+  "escalationReason": "<optional string when needsHumanEscalation is true>",
+  "reviewImprovementCandidate": "<optional string when verdict is false_positive>"
+}
+```

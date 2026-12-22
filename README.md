@@ -38,7 +38,13 @@ Requires [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-win
 .\infra\provision.ps1 -ResourceGroup rg-azure-sdk-autofix -Location eastus2 -WriteEnv
 ```
 
-This deploys a Microsoft Foundry account (`AIServices`), project, `gpt-4.1` model deployment, grants your signed-in user the `Azure AI User` role, and writes `FOUNDRY_PROJECT_ENDPOINT` + `DRY_RUN=false` to `.env`.
+This deploys a Microsoft Foundry account (`AIServices`, `disableLocalAuth: true`), project, `gpt-4.1` model deployment, grants your signed-in user the `Azure AI User` role, and writes `FOUNDRY_PROJECT_ENDPOINT` + `DRY_RUN=false` to `.env`.
+
+Then register the Triage and Fix agents in Microsoft Foundry:
+
+```powershell
+npm run dev -- setup-agents
+```
 
 ### 4. Run the continuous long-running monitor
 

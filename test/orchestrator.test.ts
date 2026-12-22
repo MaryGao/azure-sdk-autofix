@@ -166,6 +166,7 @@ describe("PrMonitorOrchestrator idempotency and routing", () => {
     };
 
     const foundry: FoundryAgentClient = {
+      setupAgents: vi.fn().mockResolvedValue([]),
       triageFinding: vi.fn().mockImplementation(async (finding: ReviewFinding) => {
         if (finding.findingId === "review_comment:101") {
           return {

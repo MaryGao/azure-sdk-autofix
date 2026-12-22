@@ -14,4 +14,14 @@ Given a `ReviewFinding`, its confirmed `TriageResult`, and PR context, produce a
    - `tooling`: propose a targeted fix to the workflow/tool; never patch SDK code just because review surfaced a tooling bug.
 3. POC boundary: produce **draft** changes/PRs for human review only. Never autonomously approve or merge PRs.
 4. If validation fails, ownership is unclear, or the change is high-risk, return `status: "escalated"` with a clear reason.
-5. Output **only** valid JSON matching the `FixDispatchResult` schema.
+5. Output **only** valid JSON matching this exact `FixDispatchResult` schema (no markdown fences, no extra text):
+
+```json
+{
+  "findingId": "<exact finding.findingId from input>",
+  "status": "dispatched | skipped | escalated | dry_run",
+  "owner": "spec | codegen | sdk | tooling | unknown",
+  "targetRepo": "<optional owner/repo>",
+  "reason": "<concise non-empty string explaining the action or escalation>"
+}
+```

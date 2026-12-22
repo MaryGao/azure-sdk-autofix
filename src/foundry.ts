@@ -13,6 +13,7 @@ import {
 } from "./schemas.js";
 
 export interface FoundryAgentClient {
+  setupAgents(): Promise<Array<{ name: string; version: string }>>;
   triageFinding(finding: ReviewFinding, context: PullRequestContext): Promise<TriageResult>;
   dispatchFix(
     finding: ReviewFinding,
@@ -35,6 +36,13 @@ function extractJsonObject(text: string): unknown {
 }
 
 export class DryRunFoundryAgentClient implements FoundryAgentClient {
+  async setupAgents(): Promise<Array<{ name: string; version: string }>> {
+    return [
+      { name: "dry-run-triage", version: "0" },
+      { name: "dry-run-fix", version: "0" },
+    ];
+  }
+
   async triageFinding(finding: ReviewFinding): Promise<TriageResult> {
     return TriageResultSchema.parse({
       findingId: finding.findingId,
@@ -75,7 +83,58 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     return { Authorization: `Bearer ${token.token}` };
   }
 
-  private async invokeAgent(agentName: string, systemPrompt: string, payload: unknown): Promise<unknown> {
+  private async createAgentVersion(
+    agentName: string,
+    description: string,
+    instructions: string,
+  ): Promise<{ name: string; version: string }> {
+    const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
+    const url = `${endpoint}/agents/${encodeURIComponent(agentName)}/versions?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
+    const authHeaders = await this.getAuthHeaders();
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        description,
+        definition: {
+          kind: "prompt",
+          model: this.config.foundryModelDeployment,
+          instructions,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to register Foundry agent "${agentName}" (${response.status}): ${text}`);
+    }
+
+    const body = (await response.json()) as { name?: string; version?: string };
+    return {
+      name: body.name ?? agentName,
+      version: String(body.version ?? "1"),
+    };
+  }
+
+  async setupAgents(): Promise<Array<{ name: string; version: string }>> {
+    const triage = await this.createAgentVersion(
+      this.config.foundryTriageAgentName,
+      "Triages Azure SDK AutoPR review comments into structured verdicts and owning sources.",
+      this.triagePrompt,
+    );
+    const fix = await this.createAgentVersion(
+      this.config.foundryFixAgentName,
+      "Prepares bounded draft fix plans for confirmed Azure SDK AutoPR findings.",
+      this.fixPrompt,
+    );
+    return [triage, fix];
+  }
+
+  private async invokeAgent(agentName: string, payload: unknown): Promise<unknown> {
     const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
     const url = `${endpoint}/openai/responses?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
     const authHeaders = await this.getAuthHeaders();
@@ -87,12 +146,10 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         ...authHeaders,
       },
       body: JSON.stringify({
-        model: this.config.foundryModelDeployment,
         agent: {
           name: agentName,
           type: "agent_reference",
         },
-        instructions: systemPrompt,
         input: JSON.stringify(payload, null, 2),
       }),
     });
@@ -123,7 +180,7 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
   }
 
   async triageFinding(finding: ReviewFinding, context: PullRequestContext): Promise<TriageResult> {
-    const raw = await this.invokeAgent(this.config.foundryTriageAgentName, this.triagePrompt, {
+    const raw = await this.invokeAgent(this.config.foundryTriageAgentName, {
       finding,
       prContext: {
         number: context.pr.number,
@@ -142,7 +199,7 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     triage: TriageResult,
     context: PullRequestContext,
   ): Promise<FixDispatchResult> {
-    const raw = await this.invokeAgent(this.config.foundryFixAgentName, this.fixPrompt, {
+    const raw = await this.invokeAgent(this.config.foundryFixAgentName, {
       finding,
       triage,
       prContext: {
