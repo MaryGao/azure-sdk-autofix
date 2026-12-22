@@ -44,6 +44,7 @@ function makeConfig(stateFile: string, overrides?: Partial<AppConfig>): AppConfi
     enabledFixOwners: new Set(["sdk"]),
     escalationMention: "@MaryGao",
     toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+    codegenEpicIssue: "Azure/typespec-azure#6492",
     sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
     sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
     sdkFixWorkflowRef: "main",

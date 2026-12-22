@@ -83,7 +83,11 @@ export function buildProposedToolingIssue(
   parentEpic: string,
 ): { title: string; body: string } {
   const isFalsePositive = triage.verdict === "false_positive";
-  const prefix = isFalsePositive ? "[Review Agent]" : "[Tooling]";
+  const prefix = isFalsePositive
+    ? "[Review Agent]"
+    : triage.owner === "codegen"
+      ? "[typespec-ts]"
+      : "[Tooling]";
   const summarySource = (
     triage.reviewImprovementCandidate ??
     triage.evidence ??

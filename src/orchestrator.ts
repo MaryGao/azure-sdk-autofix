@@ -148,6 +148,21 @@ export class PrMonitorOrchestrator {
         );
       }
 
+      // Read-only dedup lookup for codegen sub-issues under Azure/typespec-azure#6492.
+      if (
+        triage.verdict === "confirmed_issue" &&
+        triage.owner === "codegen" &&
+        this.github.listSubIssues
+      ) {
+        followUpContext.codegenResolution = await resolveToolingSubIssue(
+          finding,
+          triage,
+          this.config.codegenEpicIssue,
+          { listSubIssues: this.github.listSubIssues.bind(this.github) },
+          fixResult,
+        );
+      }
+
       // Read-only spec-level breaking-change approval check for service_team findings.
       let specApproval: SpecBreakingChangeCheck | undefined;
       if (triage.owner === "service_team") {
@@ -197,9 +212,12 @@ export class PrMonitorOrchestrator {
       const createdOrMatchedIssueUrl =
         executedActions.find(
           (action) =>
-            action.kind === "create_tooling_subissue" && (action.postedUrl || action.matchedIssueUrl),
+            (action.kind === "create_tooling_subissue" ||
+              action.kind === "create_codegen_subissue") &&
+            (action.postedUrl || action.matchedIssueUrl),
         )?.postedUrl ??
         followUpContext.toolingResolution?.matchedIssue?.html_url ??
+        followUpContext.codegenResolution?.matchedIssue?.html_url ??
         fixResult.linkedIssueUrl;
 
       fixResult = {
@@ -310,7 +328,9 @@ export function formatSummary(summary: PrRunSummary): string {
       );
     }
     if (fix?.rootCauseAnalysis) {
-      lines.push(`      [FIX ANALYSIS] ${fix.rootCauseAnalysis}`);
+      const fixableTag =
+        fix.canFixDirectly !== undefined ? ` (canFixDirectly=${fix.canFixDirectly})` : "";
+      lines.push(`      [FIX ANALYSIS]${fixableTag} ${fix.rootCauseAnalysis}`);
     }
     if (fix?.edits && fix.edits.length > 0) {
       const files = Array.from(new Set(fix.edits.map((e) => e.path))).join(", ");

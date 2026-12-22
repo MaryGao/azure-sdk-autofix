@@ -221,6 +221,7 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
       enabledFixOwners: new Set(["sdk"]),
       escalationMention: "@MaryGao",
       toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+      codegenEpicIssue: "Azure/typespec-azure#6492",
       sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
       sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
       sdkFixWorkflowRef: "main",
@@ -261,5 +262,132 @@ describe("Fix Agent context preparation and workflow execution (src/fix/runner.t
     expect(action.workflowInputs?.draft_only).toBe("true");
     expect(action.workflowInputs?.auto_approve).toBe("false");
     expect(action.workflowInputs?.auto_merge).toBe("false");
+  });
+
+  it("tracks confirmed codegen issues under Azure/typespec-azure#6492 and hands off to Fix Agent", async () => {
+    const tmpDir = createTempRepo();
+    const stateFile = path.join(tmpDir, "state.json");
+    const pr: PullRequestSummary = {
+      number: 41199,
+      title: "[AutoPR @azure-arm-compute]-generated-from-SDK Generation",
+      url: "https://github.com/Azure/azure-sdk-for-js/pull/41199",
+      headSha: "sha41199",
+      author: "azure-sdk-automation[bot]",
+      labels: ["Mgmt"],
+      body: "",
+    };
+
+    const codegenFinding: ReviewFinding = {
+      ...sdkFinding,
+      findingId: "review_comment:9100",
+      prNumber: 41199,
+      prTitle: pr.title,
+      prUrl: pr.url,
+      headSha: pr.headSha,
+      commentId: 9100,
+      path: "sdk/compute/arm-compute/src/models/models.ts",
+      body: "Generated serializer omits null handling for discriminated union subtypes.",
+    };
+
+    const codegenTriage: TriageResult = {
+      findingId: codegenFinding.findingId,
+      verdict: "confirmed_issue",
+      confidence: "high",
+      owner: "codegen",
+      targetRepo: "Azure/typespec-azure",
+      evidence: "typespec-ts emitter omits null check in discriminated union serializer.",
+      fixTarget: "packages/typespec-ts/src/modular/serialization/buildSerializerFunction.ts",
+      needsHumanEscalation: false,
+    };
+
+    const github = {
+      listOpenJsAutoPrs: vi.fn().mockResolvedValue([pr]),
+      getPullRequest: vi.fn().mockResolvedValue(pr),
+      getPrContext: vi.fn().mockResolvedValue({ pr, changedFiles: [codegenFinding.path!] }),
+      collectPrFindings: vi.fn().mockResolvedValue([codegenFinding]),
+      listSubIssues: vi.fn().mockResolvedValue([]),
+      createIssue: vi.fn().mockResolvedValue({
+        id: 990001,
+        number: 6501,
+        title: "[typespec-ts] typespec-ts emitter omits null check in discriminated union serializer.",
+        body: "Tracked as a sub-issue of Azure/typespec-azure#6492.",
+        state: "open",
+        html_url: "https://github.com/Azure/typespec-azure/issues/6501",
+      }),
+      addSubIssue: vi.fn().mockResolvedValue(undefined),
+      replyToReviewComment: vi.fn(),
+      createIssueComment: vi.fn(),
+    };
+
+    const foundry: FoundryAgentClient = {
+      setupAgents: vi.fn().mockResolvedValue([]),
+      triageFinding: vi.fn().mockResolvedValue(codegenTriage),
+      dispatchFix: vi.fn().mockResolvedValue({
+        findingId: codegenFinding.findingId,
+        status: "dispatched",
+        owner: "codegen",
+        targetRepo: "Azure/typespec-azure",
+        canFixDirectly: true,
+        rootCauseAnalysis: "Missing null guard in buildSerializerFunction for union variants.",
+        reason: "Can be fixed directly in typespec-ts serializer generator.",
+      }),
+    };
+
+    const baseConfig: AppConfig = {
+      githubToken: "test-token",
+      monitorRepo: "Azure/azure-sdk-for-js",
+      monitorIntervalMs: 1000,
+      monitorPrLimit: 10,
+      stateFile,
+      foundryProjectEndpoint: "https://example.services.ai.azure.com/api/projects/poc",
+      foundryApiVersion: "2025-11-15-preview",
+      foundryTriageAgentName: "triage",
+      foundryFixAgentName: "fix",
+      foundryModelDeployment: "gpt-4.1",
+      dryRun: false,
+      postGithubActions: false,
+      enabledFixOwners: new Set(["sdk", "codegen"]),
+      escalationMention: "@MaryGao",
+      toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+      codegenEpicIssue: "Azure/typespec-azure#6492",
+      sdkFixWorkflowRepo: "MaryGao/azure-sdk-autofix",
+      sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
+      sdkFixWorkflowRef: "main",
+    };
+
+    // Preview mode: checks #6492 sub-issues, runs Fix Agent analysis, writes nothing.
+    const previewOrch = new PrMonitorOrchestrator(
+      baseConfig,
+      github,
+      foundry,
+      new FileStateStore(stateFile),
+    );
+    const preview = await previewOrch.processPr(pr);
+    const rendered = formatSummary(preview);
+
+    expect(github.listSubIssues).toHaveBeenCalledWith("Azure/typespec-azure", 6492);
+    expect(foundry.dispatchFix).toHaveBeenCalledTimes(1);
+    expect(github.createIssue).not.toHaveBeenCalled();
+    expect(rendered).toContain("create_codegen_subissue");
+    expect(rendered).toContain("Azure/typespec-azure#6492");
+    expect(rendered).toContain("(canFixDirectly=true)");
+
+    // Apply mode: creates sub-issue under Azure/typespec-azure#6492.
+    const applyStateFile = path.join(tmpDir, "state-apply.json");
+    const applyOrch = new PrMonitorOrchestrator(
+      { ...baseConfig, stateFile: applyStateFile, postGithubActions: true },
+      github,
+      foundry,
+      new FileStateStore(applyStateFile),
+    );
+    const applied = await applyOrch.processPr(pr);
+
+    expect(github.createIssue).toHaveBeenCalledWith(
+      "Azure/typespec-azure",
+      expect.stringContaining("[typespec-ts]"),
+      expect.stringContaining("Azure/typespec-azure#6492"),
+    );
+    expect(github.addSubIssue).toHaveBeenCalledWith("Azure/typespec-azure", 6492, 990001);
+    expect(applied.fixes[0].linkedIssueUrl).toBe("https://github.com/Azure/typespec-azure/issues/6501");
   });
 });

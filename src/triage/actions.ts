@@ -19,6 +19,7 @@ export type GitHubActionWriter = Pick<
 
 export interface FollowUpContext {
   toolingResolution?: ToolingIssueResolution;
+  codegenResolution?: ToolingIssueResolution;
   specApproval?: SpecBreakingChangeCheck;
 }
 
@@ -29,7 +30,11 @@ export type FollowUpConfig = Pick<
   Partial<
     Pick<
       AppConfig,
-      "monitorRepo" | "sdkFixWorkflowRepo" | "sdkFixWorkflowFile" | "sdkFixWorkflowRef"
+      | "codegenEpicIssue"
+      | "monitorRepo"
+      | "sdkFixWorkflowRepo"
+      | "sdkFixWorkflowFile"
+      | "sdkFixWorkflowRef"
     >
   >;
 
@@ -117,6 +122,8 @@ export function buildFollowUpActions(
   config: FollowUpConfig,
   fixResult?: Pick<
     FixDispatchResult,
+    | "status"
+    | "canFixDirectly"
     | "linkedIssueUrl"
     | "prReplyComment"
     | "targetRepo"
@@ -267,6 +274,79 @@ export function buildFollowUpActions(
     return actions;
   }
 
+  if (triage.owner === "codegen") {
+    const codegenEpic = config.codegenEpicIssue ?? "Azure/typespec-azure#6492";
+    const actions: PlannedAction[] = [];
+    const matched = context?.codegenResolution?.matchedIssue;
+    const existingIssueUrl = matched?.html_url ?? fixResult?.linkedIssueUrl;
+
+    if (matched) {
+      actions.push(
+        PlannedActionSchema.parse({
+          kind: "create_codegen_subissue",
+          executed: false,
+          targetUrl: finding.url,
+          parentEpic: codegenEpic,
+          matchedIssueUrl: matched.html_url,
+          issueTitle: matched.title,
+          summary: `Matched existing codegen sub-issue #${matched.number} under ${codegenEpic} (${matched.html_url}); no duplicate issue needed.`,
+        }),
+      );
+    } else if (!existingIssueUrl) {
+      const proposed = context?.codegenResolution
+        ? {
+            title: context.codegenResolution.proposedTitle,
+            body: context.codegenResolution.proposedBody,
+          }
+        : buildProposedToolingIssue(finding, triage, codegenEpic);
+      actions.push(
+        PlannedActionSchema.parse({
+          kind: "create_codegen_subissue",
+          executed: false,
+          targetUrl: finding.url,
+          parentEpic: codegenEpic,
+          issueTitle: proposed.title,
+          issueBody: proposed.body,
+          summary: `Create new codegen sub-issue under ${codegenEpic}: "${proposed.title}".`,
+        }),
+      );
+    }
+
+    if (config.enabledFixOwners.has("codegen")) {
+      if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
+        actions.push(
+          PlannedActionSchema.parse({
+            kind: "none",
+            executed: false,
+            targetUrl: finding.url,
+            summary: `Tracked under ${codegenEpic}; Fix Agent determined this emitter issue cannot be fixed directly (${fixResult.reason}).`,
+          }),
+        );
+      } else {
+        actions.push(
+          PlannedActionSchema.parse({
+            kind: "dispatch_fix_agent",
+            executed: false,
+            targetUrl: finding.url,
+            parentEpic: codegenEpic,
+            summary: `Hand off to Fix Agent to analyze whether confirmed codegen defect in ${fixResult?.targetRepo ?? triage.targetRepo ?? "Azure/typespec-azure"} can be fixed directly (${triage.fixTarget ?? finding.path ?? "see triage"}).`,
+          }),
+        );
+      }
+    } else {
+      actions.push(
+        PlannedActionSchema.parse({
+          kind: "none",
+          executed: false,
+          targetUrl: finding.url,
+          summary: `Tracked under ${codegenEpic}; owner "codegen" is not yet enabled in ENABLED_FIX_OWNERS for automatic Fix Agent analysis.`,
+        }),
+      );
+    }
+
+    return actions;
+  }
+
   if (config.enabledFixOwners.has(triage.owner)) {
     if (triage.owner === "sdk") {
       return [buildSdkFixWorkflowAction(finding, triage, config, fixResult)];
@@ -307,7 +387,10 @@ export async function executeFollowUpActions(
   let createdSubIssueUrl: string | undefined;
 
   for (const action of actions) {
-    if (action.kind === "create_tooling_subissue") {
+    if (
+      action.kind === "create_tooling_subissue" ||
+      action.kind === "create_codegen_subissue"
+    ) {
       // If deduplication already matched an existing sub-issue, do not create a duplicate.
       if (action.matchedIssueUrl) {
         results.push({ ...action, executed: false, postedUrl: action.matchedIssueUrl });

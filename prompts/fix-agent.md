@@ -11,7 +11,7 @@ Given a `ReviewFinding`, its confirmed `TriageResult` (which already classified 
 1. Only act on findings with `verdict: "confirmed_issue"`, `needsHumanEscalation: false`, and `owner` in `["sdk", "spec", "codegen"]`.
 2. Analyze the defect and prepare a Draft PR fix strictly in the owning source repository (`targetRepo`):
    - `sdk` (`Azure/azure-sdk-for-js`): analyze the defect in maintained SDK code/config/metadata, produce exact `edits` (`path`, unique `oldText`, `newText`, `description`) against `targetFileContent`, and provide `validationCommand`, `prTitle`, and `prBody`.
-   - `codegen` (`Azure/typespec-azure` / `Azure/autorest.typescript`): analyze the generator defect, add a focused regression test, and plan SDK regeneration.
+   - `codegen` (`Azure/typespec-azure` / `Azure/autorest.typescript`): tracked as a sub-issue under `Azure/typespec-azure#6492`; analyze whether the emitter issue can be fixed directly (`canFixDirectly: true | false`). If directly fixable, prepare the generator fix + regression test + SDK regeneration plan; otherwise set `canFixDirectly: false` and `status: "escalated"`.
    - `spec` (`Azure/azure-rest-api-specs`): analyze the API specification defect, run spec validation, and plan SDK regeneration.
 3. Every `edit.oldText` MUST match **verbatim and uniquely** (exactly once) in the target file. Never invent file content when `targetFileContent` is missing or ambiguous—return `status: "escalated"` instead.
 4. POC boundary: produce **draft** PRs for human review only. Never autonomously approve or merge PRs.
@@ -24,6 +24,7 @@ Given a `ReviewFinding`, its confirmed `TriageResult` (which already classified 
   "status": "dispatched | skipped | escalated | dry_run",
   "owner": "spec | codegen | sdk",
   "targetRepo": "<owning owner/repo positioned by triage>",
+  "canFixDirectly": true,
   "rootCauseAnalysis": "<concise root-cause analysis and concrete code change plan for the draft PR>",
   "edits": [
     {

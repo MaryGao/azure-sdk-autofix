@@ -42,6 +42,7 @@ function makeConfig(stateFile: string): AppConfig {
     enabledFixOwners: new Set(["sdk"]),
     escalationMention: "@MaryGao",
     toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+    codegenEpicIssue: "Azure/typespec-azure#6492",
     sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
     sdkFixWorkflowRef: "main",
   };

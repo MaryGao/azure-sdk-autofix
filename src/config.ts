@@ -20,6 +20,7 @@ export interface AppConfig {
   enabledFixOwners: Set<DefectOwner>;
   escalationMention: string;
   toolingEpicIssue: string;
+  codegenEpicIssue: string;
   sdkFixWorkflowRepo?: string;
   sdkFixWorkflowFile: string;
   sdkFixWorkflowRef: string;
@@ -119,6 +120,7 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS ?? "sdk"),
     escalationMention: (process.env.ESCALATION_MENTION ?? "@MaryGao").trim(),
     toolingEpicIssue: (process.env.TOOLING_EPIC_ISSUE ?? "Azure/azure-sdk-for-js#41193").trim(),
+    codegenEpicIssue: (process.env.CODEGEN_EPIC_ISSUE ?? "Azure/typespec-azure#6492").trim(),
     sdkFixWorkflowRepo: process.env.SDK_FIX_WORKFLOW_REPO?.trim() || undefined,
     sdkFixWorkflowFile: (process.env.SDK_FIX_WORKFLOW_FILE ?? "sdk-autofix-draft-pr.yml").trim(),
     sdkFixWorkflowRef: (process.env.SDK_FIX_WORKFLOW_REF ?? "main").trim(),

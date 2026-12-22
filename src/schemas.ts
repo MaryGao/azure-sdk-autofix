@@ -79,6 +79,7 @@ export const PlannedActionKindSchema = z.enum([
   "reply_pr_comment",
   "comment_pr",
   "create_tooling_subissue",
+  "create_codegen_subissue",
   "dispatch_fix_agent",
 ]);
 
@@ -141,6 +142,7 @@ export const FixDispatchResultSchema = z.object({
   status: FixDispatchStatusSchema,
   owner: DefectOwnerSchema,
   targetRepo: z.string().optional(),
+  canFixDirectly: z.boolean().optional(),
   rootCauseAnalysis: z.string().optional(),
   edits: z.array(CodeEditSchema).optional(),
   prTitle: z.string().optional(),
