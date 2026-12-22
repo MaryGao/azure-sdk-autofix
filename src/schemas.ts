@@ -36,6 +36,7 @@ export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
 export const TriageVerdictSchema = z.enum([
   "confirmed_issue",
   "false_positive",
+  "no_issue",
   "undetermined",
 ]);
 
@@ -44,6 +45,7 @@ export const DefectOwnerSchema = z.enum([
   "codegen",
   "sdk",
   "tooling",
+  "none",
   "unknown",
 ]);
 

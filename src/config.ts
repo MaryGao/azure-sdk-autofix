@@ -71,7 +71,7 @@ function parseEnabledOwners(raw: string | undefined): Set<DefectOwner> {
       continue;
     }
     const parsed = DefectOwnerSchema.safeParse(trimmed);
-    if (!parsed.success || parsed.data === "unknown") {
+    if (!parsed.success || parsed.data === "unknown" || parsed.data === "none") {
       throw new Error(`Invalid ENABLED_FIX_OWNERS entry: "${trimmed}"`);
     }
     owners.add(parsed.data);

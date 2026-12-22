@@ -26,8 +26,8 @@ export function shouldDispatchFix(
       reason: triage.escalationReason ?? "Triage marked finding for human escalation.",
     };
   }
-  if (triage.owner === "unknown") {
-    return { allowed: false, reason: "Defect owner is unknown." };
+  if (triage.owner === "unknown" || triage.owner === "none") {
+    return { allowed: false, reason: `Defect owner is ${triage.owner}.` };
   }
   if (!enabledFixOwners.has(triage.owner)) {
     return {

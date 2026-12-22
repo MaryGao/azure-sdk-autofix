@@ -91,9 +91,13 @@ describe("Fix dispatch safety gate", () => {
     expect(shouldDispatchFix(baseTriage, new Set(["sdk"])).allowed).toBe(true);
   });
 
-  it("blocks false positives, undetermined findings, escalations, and disabled owners", () => {
+  it("blocks false positives, no_issue, undetermined findings, escalations, and disabled owners", () => {
     expect(
       shouldDispatchFix({ ...baseTriage, verdict: "false_positive" }, new Set(["sdk"])).allowed,
+    ).toBe(false);
+    expect(
+      shouldDispatchFix({ ...baseTriage, verdict: "no_issue", owner: "none" }, new Set(["sdk"]))
+        .allowed,
     ).toBe(false);
     expect(
       shouldDispatchFix({ ...baseTriage, verdict: "undetermined" }, new Set(["sdk"])).allowed,
