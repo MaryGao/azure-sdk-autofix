@@ -374,23 +374,31 @@ describe("PrMonitorOrchestrator idempotency and routing", () => {
     expect(run2.newFindings).toBe(0);
     expect(run2.headShaChanged).toBe(false);
 
-    // New commit pushed -> only confirmed_issue + undetermined re-triaged
+    // New commit pushed with no new comments -> previously reviewed comment IDs stay skipped
     const prV2: PullRequestSummary = { ...prV1, headSha: "sha-222222222222" };
     const run3 = await orchestrator.processPr(prV2);
     expect(run3.headShaChanged).toBe(true);
-    expect(run3.newFindings).toBe(2);
-    expect(run3.retriagedFindings).toBe(2);
-    expect(run3.triaged.map((t) => t.findingId)).toEqual([
-      "review_comment:1",
-      "review_comment:2",
-    ]);
-    expect(formatSummary(run3)).toContain("re-triaged on headSha change");
+    expect(run3.newFindings).toBe(0);
+    expect(run3.retriagedFindings).toBe(0);
     expect(formatSummary(run3)).toContain("PREVIEW (no GitHub comments posted");
 
-    // Subsequent poll on prV2 -> idempotent, nothing re-processed
+    // Only a brand-new comment ID is triaged
+    const newComment: ReviewFinding = {
+      ...findings[0],
+      findingId: "review_comment:5",
+      commentId: 5,
+      headSha: prV2.headSha,
+      body: "New review comment after push.",
+    };
+    github.collectPrFindings.mockResolvedValue([...findings, newComment]);
     const run4 = await orchestrator.processPr(prV2);
-    expect(run4.newFindings).toBe(0);
-    expect(run4.headShaChanged).toBe(false);
+    expect(run4.newFindings).toBe(1);
+    expect(run4.triaged.map((t) => t.findingId)).toEqual(["review_comment:5"]);
+
+    // Subsequent poll -> nothing re-processed
+    const run5 = await orchestrator.processPr(prV2);
+    expect(run5.newFindings).toBe(0);
+    expect(run5.headShaChanged).toBe(false);
   });
 
   it("isolates per-PR and per-finding errors so failures do not abort sweeps or mark failed findings processed", async () => {

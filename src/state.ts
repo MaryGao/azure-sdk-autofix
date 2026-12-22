@@ -30,38 +30,19 @@ export interface StateStore {
   save(): Promise<void>;
 }
 
-const RETRIAGE_VERDICTS_ON_HEAD_SHA_CHANGE = new Set<TriageResult["verdict"]>([
-  "confirmed_issue",
-  "undetermined",
-]);
-
 /**
- * Determines whether a finding can be skipped based on prior state and current PR headSha.
- * - Unprocessed findings are never skipped.
- * - Same headSha (or no headSha provided): already-processed findings are skipped.
- * - Changed headSha: findings previously triaged as confirmed_issue or undetermined are
- *   re-triaged against the new commit; no_issue and false_positive remain skipped.
+ * Determines whether a finding should be skipped because its comment/review ID
+ * was already processed and saved for this PR. Only new comments are triaged.
  */
 export function shouldSkipProcessedFinding(
   record: PrStateRecord | undefined,
   findingId: string,
-  headSha?: string,
+  _headSha?: string,
 ): boolean {
-  if (!record || !record.processedFindingIds.includes(findingId)) {
+  if (!record) {
     return false;
   }
-  if (!headSha) {
-    return true;
-  }
-  const processedAtSha = record.findingHeadShas?.[findingId] ?? record.headSha;
-  if (processedAtSha === headSha) {
-    return true;
-  }
-  const priorTriage = record.triageResults[findingId];
-  if (priorTriage && RETRIAGE_VERDICTS_ON_HEAD_SHA_CHANGE.has(priorTriage.verdict)) {
-    return false;
-  }
-  return true;
+  return record.processedFindingIds.includes(findingId);
 }
 
 function createPrRecord(prNumber: number, headSha: string): PrStateRecord {
