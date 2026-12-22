@@ -237,40 +237,63 @@ export function buildFollowUpActions(
           },
         ),
       );
-      return actions;
+    } else {
+      const proposed = context?.toolingResolution
+        ? {
+            title: context.toolingResolution.proposedTitle,
+            body: context.toolingResolution.proposedBody,
+          }
+        : buildProposedToolingIssue(finding, triage, config.toolingEpicIssue);
+      const placeholder = buildNewSubIssuePlaceholder(config.toolingEpicIssue);
+
+      actions.push(
+        PlannedActionSchema.parse({
+          kind: "create_tooling_subissue",
+          executed: false,
+          targetUrl: finding.url,
+          parentEpic: config.toolingEpicIssue,
+          issueTitle: proposed.title,
+          issueBody: proposed.body,
+          summary: `Create new tooling sub-issue under ${config.toolingEpicIssue}: "${proposed.title}".`,
+        }),
+      );
+
+      const replyBody = fixResult?.prReplyComment
+        ? `${fixResult.prReplyComment} (tracked in ${placeholder})`
+        : `Confirmed as a tooling issue (tracked in ${placeholder}): ${triage.evidence}`;
+      actions.push(
+        buildCommentAction(
+          finding,
+          replyBody,
+          `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking the new sub-issue under ${config.toolingEpicIssue}.`,
+          { parentEpic: config.toolingEpicIssue },
+        ),
+      );
     }
 
-    const proposed = context?.toolingResolution
-      ? {
-          title: context.toolingResolution.proposedTitle,
-          body: context.toolingResolution.proposedBody,
-        }
-      : buildProposedToolingIssue(finding, triage, config.toolingEpicIssue);
-    const placeholder = buildNewSubIssuePlaceholder(config.toolingEpicIssue);
+    if (config.enabledFixOwners.has("tooling")) {
+      if (fixResult?.canFixDirectly === false || fixResult?.status === "escalated") {
+        actions.push(
+          PlannedActionSchema.parse({
+            kind: "none",
+            executed: false,
+            targetUrl: finding.url,
+            summary: `Tracked under ${config.toolingEpicIssue}; Fix Agent determined this tooling issue cannot be fixed directly (${fixResult.reason}).`,
+          }),
+        );
+      } else {
+        actions.push(
+          PlannedActionSchema.parse({
+            kind: "dispatch_fix_agent",
+            executed: false,
+            targetUrl: finding.url,
+            parentEpic: config.toolingEpicIssue,
+            summary: `Hand off to Fix Agent to analyze whether confirmed tooling defect in ${fixResult?.targetRepo ?? triage.targetRepo ?? config.monitorRepo ?? finding.repo} can be fixed directly (${triage.fixTarget ?? finding.path ?? "see triage"}).`,
+          }),
+        );
+      }
+    }
 
-    actions.push(
-      PlannedActionSchema.parse({
-        kind: "create_tooling_subissue",
-        executed: false,
-        targetUrl: finding.url,
-        parentEpic: config.toolingEpicIssue,
-        issueTitle: proposed.title,
-        issueBody: proposed.body,
-        summary: `Create new tooling sub-issue under ${config.toolingEpicIssue}: "${proposed.title}".`,
-      }),
-    );
-
-    const replyBody = fixResult?.prReplyComment
-      ? `${fixResult.prReplyComment} (tracked in ${placeholder})`
-      : `Confirmed as a tooling issue (tracked in ${placeholder}): ${triage.evidence}`;
-    actions.push(
-      buildCommentAction(
-        finding,
-        replyBody,
-        `Reply on PR #${finding.prNumber} noting confirmed tooling issue and linking the new sub-issue under ${config.toolingEpicIssue}.`,
-        { parentEpic: config.toolingEpicIssue },
-      ),
-    );
     return actions;
   }
 

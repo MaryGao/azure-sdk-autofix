@@ -31,7 +31,7 @@ export interface PrRunSummary {
   fixes: FixDispatchResult[];
 }
 
-const CODE_FIX_OWNERS = new Set<DefectOwner>(["spec", "codegen", "sdk"]);
+const FIXABLE_OWNERS = new Set<DefectOwner>(["spec", "codegen", "sdk", "tooling"]);
 
 export function shouldDispatchFix(
   triage: TriageResult,
@@ -46,14 +46,7 @@ export function shouldDispatchFix(
       reason: triage.escalationReason ?? "Triage marked finding for human escalation.",
     };
   }
-  if (triage.owner === "tooling") {
-    return {
-      allowed: false,
-      reason:
-        "Owner is tooling; handled by triage follow-up (sub-issue tracking & PR reply) rather than Fix Agent.",
-    };
-  }
-  if (!CODE_FIX_OWNERS.has(triage.owner)) {
+  if (!FIXABLE_OWNERS.has(triage.owner)) {
     return { allowed: false, reason: `Defect owner is ${triage.owner}.` };
   }
   if (!enabledFixOwners.has(triage.owner)) {

@@ -136,9 +136,8 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
       { toolingResolution: resolution },
     );
 
-    // No create_tooling_subissue action when an existing sub-issue matches.
-    expect(planned).toHaveLength(1);
-    expect(planned[0].kind).toBe("reply_pr_comment");
+    // No create_tooling_subissue action when an existing sub-issue matches; replies + hands off to Fix Agent.
+    expect(planned.map((a) => a.kind)).toEqual(["reply_pr_comment", "dispatch_fix_agent"]);
     expect(planned[0].matchedIssueUrl).toBe("https://github.com/Azure/azure-sdk-for-js/issues/41195");
     expect(planned[0].commentBody).toContain("https://github.com/Azure/azure-sdk-for-js/issues/41195");
 
@@ -202,7 +201,11 @@ describe("Tooling sub-issue deduplication and creation (#41193)", () => {
       { toolingResolution: resolution },
     );
 
-    expect(planned.map((a) => a.kind)).toEqual(["create_tooling_subissue", "reply_pr_comment"]);
+    expect(planned.map((a) => a.kind)).toEqual([
+      "create_tooling_subissue",
+      "reply_pr_comment",
+      "dispatch_fix_agent",
+    ]);
     expect(planned[0].issueTitle).toContain("Metadata emitter");
     expect(planned[0].issueBody).toContain("Azure/azure-sdk-for-js#41193");
     expect(planned[1].commentBody).toContain("<new sub-issue under Azure/azure-sdk-for-js#41193>");
@@ -517,7 +520,7 @@ describe("SDK draft-PR fix execution and preview vs --apply safety", () => {
     };
 
     const orchestrator = new PrMonitorOrchestrator(
-      makeConfig(stateFile, { postGithubActions: false }),
+      makeConfig(stateFile, { postGithubActions: false, enabledFixOwners: new Set(["sdk", "tooling"]) }),
       github,
       foundry,
       new FileStateStore(stateFile),
@@ -530,8 +533,8 @@ describe("SDK draft-PR fix execution and preview vs --apply safety", () => {
     expect(github.listSubIssues).toHaveBeenCalledTimes(1);
     expect(github.getPullRequest).toHaveBeenCalledWith("Azure/azure-rest-api-specs", 47000);
 
-    // Fix Agent is NOT called for tooling or service_team (handled by triage follow-up).
-    expect(foundry.dispatchFix).not.toHaveBeenCalled();
+    // Fix Agent is invoked for confirmed tooling issue (when enabled), never for service_team.
+    expect(foundry.dispatchFix).toHaveBeenCalledTimes(1);
 
     // Zero GitHub write operations in preview mode.
     expect(github.createIssue).not.toHaveBeenCalled();
