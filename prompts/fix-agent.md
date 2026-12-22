@@ -11,7 +11,7 @@ Given a `ReviewFinding`, its confirmed `TriageResult` (which already classified 
 1. Only act on findings with `verdict: "confirmed_issue"`, `needsHumanEscalation: false`, and `owner` in `["sdk", "spec", "codegen", "tooling"]`.
 2. **Step 1 — Decide `canFixDirectly: true | false` first:**
    - Set `canFixDirectly: true` ONLY when root cause is clear, scope is self-contained, and validation is well-defined.
-   - Set `canFixDirectly: false` and `status: "awaiting_conclusion"` whenever the issue requires human triage, design/policy discussion, cross-team consensus, or ambiguous multi-repo changes. Do **not** guess or produce speculative edits—the issue will be monitored for further human conclusions.
+   - Set `canFixDirectly: false` and `status: "awaiting_conclusion"` whenever the issue requires human triage, PM/policy confirmation (including when an open question to a PM or maintainer is pending in issue comments), design discussion, cross-team consensus, or ambiguous multi-repo changes. Do **not** guess or produce speculative edits—the issue will be monitored for further human conclusions.
 3. **Step 2 — When `canFixDirectly: true`**, prepare a Draft PR fix strictly in the owning source repository (`targetRepo`):
    - `sdk` (`Azure/azure-sdk-for-js`): analyze the defect in maintained SDK code/config/metadata, produce exact `edits` (`path`, unique `oldText`, `newText`, `description`) against `targetFileContent`, and provide `validationCommand`, `prTitle`, and `prBody`.
    - `codegen` (`Azure/typespec-azure` / `Azure/autorest.typescript`): tracked as a sub-issue under `Azure/typespec-azure#6492`; prepare the generator fix + regression test + SDK regeneration plan.
