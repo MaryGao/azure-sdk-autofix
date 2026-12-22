@@ -51,18 +51,23 @@ export const DefectOwnerSchema = z.enum([
   "unknown",
 ]);
 
+const optionalStringSchema = z.preprocess(
+  (value) => (value === null || (typeof value === "string" && value.trim() === "") ? undefined : value),
+  z.string().optional(),
+);
+
 export const TriageResultSchema = z.object({
   findingId: z.string().min(1),
   verdict: TriageVerdictSchema,
   confidence: z.enum(["high", "medium", "low"]),
   owner: DefectOwnerSchema,
-  targetRepo: z.string().optional(),
+  targetRepo: optionalStringSchema,
   evidence: z.string().min(1),
-  fixTarget: z.string().optional(),
-  validationPlan: z.string().optional(),
+  fixTarget: optionalStringSchema,
+  validationPlan: optionalStringSchema,
   needsHumanEscalation: z.boolean(),
-  escalationReason: z.string().optional(),
-  reviewImprovementCandidate: z.string().optional(),
+  escalationReason: optionalStringSchema,
+  reviewImprovementCandidate: optionalStringSchema,
 });
 
 export type TriageResult = z.infer<typeof TriageResultSchema>;
@@ -141,7 +146,7 @@ export const CodeEditSchema = z.object({
 export type CodeEdit = z.infer<typeof CodeEditSchema>;
 
 const optionalUrlSchema = z.preprocess(
-  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  (value) => (value === null || (typeof value === "string" && value.trim() === "") ? undefined : value),
   z.string().url().optional(),
 );
 
@@ -149,16 +154,16 @@ export const FixDispatchResultSchema = z.object({
   findingId: z.string().min(1),
   status: FixDispatchStatusSchema,
   owner: DefectOwnerSchema,
-  targetRepo: z.string().optional(),
+  targetRepo: optionalStringSchema,
   canFixDirectly: z.boolean().optional(),
-  rootCauseAnalysis: z.string().optional(),
+  rootCauseAnalysis: optionalStringSchema,
   edits: z.array(CodeEditSchema).optional(),
-  prTitle: z.string().optional(),
-  prBody: z.string().optional(),
+  prTitle: optionalStringSchema,
+  prBody: optionalStringSchema,
   draftPrUrl: optionalUrlSchema,
   linkedIssueUrl: optionalUrlSchema,
-  prReplyComment: z.string().optional(),
-  validationCommand: z.string().optional(),
+  prReplyComment: optionalStringSchema,
+  validationCommand: optionalStringSchema,
   specApproval: SpecBreakingChangeCheckSchema.optional(),
   actions: z.array(PlannedActionSchema).optional(),
   reason: z.string().min(1),
