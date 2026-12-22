@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildFollowUpActions, executeFollowUpActions } from "../src/actions.js";
 import {
   estimateCostUsd,
   GoldenTriageCase,
   percentile,
   scoreTriageCase,
 } from "../src/eval.js";
+import { buildFollowUpActions, executeFollowUpActions } from "../src/triage/actions.js";
 import { classifyFindingSource, isNoiseComment } from "../src/github.js";
 import { shouldDispatchFix } from "../src/orchestrator.js";
 import {
@@ -53,7 +53,8 @@ describe("Golden AutoPR triage cases (real PRs + owner coverage)", () => {
         needsHumanEscalation: testCase.expected.needsHumanEscalation,
       });
 
-      // With SDK + tooling enabled, only confirmed non-escalated tooling/sdk issues dispatch.
+      // With SDK + tooling enabled, confirmed non-escalated sdk/tooling issues dispatch to Fix Agent
+      // (after triage tracks tooling issues under #41193 and replies on the PR).
       const gate = shouldDispatchFix(expectedTriage, new Set(["sdk", "tooling"]));
       const shouldDispatch =
         testCase.expected.verdict === "confirmed_issue" &&

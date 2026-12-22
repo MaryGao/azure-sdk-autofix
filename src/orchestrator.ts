@@ -1,19 +1,30 @@
 import {
   buildFollowUpActions,
   executeFollowUpActions,
+  FollowUpContext,
   GitHubActionWriter,
-} from "./actions.js";
+} from "./triage/actions.js";
 import { AppConfig } from "./config.js";
+import {
+  checkMonitoredIssues,
+  createMonitoredIssueRecord,
+  IssueConclusionUpdate,
+  IssueMonitorReader,
+} from "./fix/monitor.js";
+import { FixContextReader, prepareFixContext } from "./fix/runner.js";
 import { FoundryAgentClient } from "./foundry.js";
-import { GitHubClient, PullRequestSummary } from "./github.js";
+import { GitHubClient, isJsMgmtAutoPr, PullRequestSummary } from "./github.js";
 import {
   DefectOwner,
   FixDispatchResult,
   PlannedAction,
   ReviewFinding,
+  SpecBreakingChangeCheck,
   TriageResult,
 } from "./schemas.js";
+import { checkSpecBreakingChangeApproval, SpecPrReader } from "./triage/spec-approval.js";
 import { StateStore } from "./state.js";
+import { resolveToolingSubIssue, ToolingSubIssueReader } from "./triage/tooling.js";
 
 export interface FailedFinding {
   findingId: string;
@@ -35,6 +46,8 @@ export interface PrRunSummary {
   failedFindings: FailedFinding[];
 }
 
+const FIXABLE_OWNERS = new Set<DefectOwner>(["spec", "codegen", "sdk", "tooling"]);
+
 export function shouldDispatchFix(
   triage: TriageResult,
   enabledFixOwners: Set<DefectOwner>,
@@ -48,11 +61,7 @@ export function shouldDispatchFix(
       reason: triage.escalationReason ?? "Triage marked finding for human escalation.",
     };
   }
-  if (
-    triage.owner === "unknown" ||
-    triage.owner === "none" ||
-    triage.owner === "service_team"
-  ) {
+  if (!FIXABLE_OWNERS.has(triage.owner)) {
     return { allowed: false, reason: `Defect owner is ${triage.owner}.` };
   }
   if (!enabledFixOwners.has(triage.owner)) {
@@ -61,7 +70,7 @@ export function shouldDispatchFix(
       reason: `Owner "${triage.owner}" is not enabled in ENABLED_FIX_OWNERS.`,
     };
   }
-  return { allowed: true, reason: "Eligible for Fix Agent dispatch." };
+  return { allowed: true, reason: "Eligible for Fix Agent root-cause analysis and draft-PR preparation." };
 }
 
 export class PrMonitorOrchestrator {
@@ -71,12 +80,33 @@ export class PrMonitorOrchestrator {
       GitHubClient,
       "listOpenJsAutoPrs" | "getPullRequest" | "getPrContext" | "collectPrFindings"
     > &
-      Partial<GitHubActionWriter>,
+      Partial<GitHubActionWriter> &
+      Partial<ToolingSubIssueReader> &
+      Partial<Pick<SpecPrReader, "listCommitPullRequests">> &
+      Partial<IssueMonitorReader> &
+      FixContextReader,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
   ) {}
 
   async processPr(pr: PullRequestSummary): Promise<PrRunSummary> {
+    if (!isJsMgmtAutoPr(pr)) {
+      return {
+        prNumber: pr.number,
+        prTitle: pr.title,
+        prUrl: pr.url,
+        headSha: pr.headSha,
+        headShaChanged: false,
+        totalFindings: 0,
+        newFindings: 0,
+        retriagedFindings: 0,
+        postGithubActions: this.config.postGithubActions,
+        triaged: [],
+        fixes: [],
+        failedFindings: [],
+      };
+    }
+
     await this.state.init?.();
     const previousState = await this.state.getPrState(pr.number);
     const headShaChanged = Boolean(previousState && previousState.headSha !== pr.headSha);
@@ -127,12 +157,61 @@ export class PrMonitorOrchestrator {
     for (const finding of findingsToProcess) {
       try {
         const triage = await this.foundry.triageFinding(finding, context);
-        triaged.push(triage);
+        const followUpContext: FollowUpContext = {};
+
+        // Read-only dedup lookup BEFORE Fix Agent dispatch: if a known sub-issue already exists,
+        // link to it and treat it as not directly fixed for now.
+        if (
+          ((triage.verdict === "confirmed_issue" && triage.owner === "tooling") ||
+            triage.verdict === "false_positive") &&
+          this.github.listSubIssues
+        ) {
+          followUpContext.toolingResolution = await resolveToolingSubIssue(
+            finding,
+            triage,
+            this.config.toolingEpicIssue,
+            { listSubIssues: this.github.listSubIssues.bind(this.github) },
+          );
+        }
+
+        if (
+          triage.verdict === "confirmed_issue" &&
+          triage.owner === "codegen" &&
+          this.github.listSubIssues
+        ) {
+          followUpContext.codegenResolution = await resolveToolingSubIssue(
+            finding,
+            triage,
+            this.config.codegenEpicIssue,
+            { listSubIssues: this.github.listSubIssues.bind(this.github) },
+          );
+        }
+
+        const matchedExistingIssue =
+          followUpContext.toolingResolution?.matchedIssue ??
+          followUpContext.codegenResolution?.matchedIssue;
 
         const gate = shouldDispatchFix(triage, this.config.enabledFixOwners);
         let fixResult: FixDispatchResult;
-        if (gate.allowed) {
-          fixResult = await this.foundry.dispatchFix(finding, triage, context);
+        if (matchedExistingIssue) {
+          fixResult = {
+            findingId: finding.findingId,
+            status: "awaiting_conclusion",
+            owner: triage.owner,
+            canFixDirectly: false,
+            linkedIssueUrl: matchedExistingIssue.html_url,
+            reason: `Matched existing known issue ${matchedExistingIssue.html_url} (#${matchedExistingIssue.number}); linking existing issue and monitoring for manual triage conclusions.`,
+          };
+        } else if (gate.allowed) {
+          const fixContext = await prepareFixContext(finding, triage, context, {
+            getFileContent: this.github.getFileContent
+              ? this.github.getFileContent.bind(this.github)
+              : undefined,
+          });
+          fixResult = await this.foundry.dispatchFix(finding, triage, fixContext);
+          if (fixResult.canFixDirectly === false && fixResult.status === "dispatched") {
+            fixResult = { ...fixResult, status: "awaiting_conclusion" };
+          }
         } else {
           const escalationSuffix = triage.needsHumanEscalation
             ? ` (cc ${this.config.escalationMention})`
@@ -145,7 +224,25 @@ export class PrMonitorOrchestrator {
           };
         }
 
-        const planned = buildFollowUpActions(finding, triage, this.config, fixResult);
+        // Read-only spec-level breaking-change approval check for service_team findings.
+        let specApproval: SpecBreakingChangeCheck | undefined;
+        if (triage.owner === "service_team") {
+          specApproval = await checkSpecBreakingChangeApproval(pr.body, {
+            getPullRequest: this.github.getPullRequest.bind(this.github),
+            listCommitPullRequests: this.github.listCommitPullRequests
+              ? this.github.listCommitPullRequests.bind(this.github)
+              : async () => [],
+          });
+          followUpContext.specApproval = specApproval;
+        }
+
+        const planned = buildFollowUpActions(
+          finding,
+          triage,
+          this.config,
+          fixResult,
+          followUpContext,
+        );
         let executedActions: PlannedAction[] = planned;
         if (
           this.config.postGithubActions &&
@@ -159,13 +256,55 @@ export class PrMonitorOrchestrator {
             {
               replyToReviewComment: this.github.replyToReviewComment.bind(this.github),
               createIssueComment: this.github.createIssueComment.bind(this.github),
+              createIssue: this.github.createIssue
+                ? this.github.createIssue.bind(this.github)
+                : undefined,
+              addSubIssue: this.github.addSubIssue
+                ? this.github.addSubIssue.bind(this.github)
+                : undefined,
+              dispatchWorkflow: this.github.dispatchWorkflow
+                ? this.github.dispatchWorkflow.bind(this.github)
+                : undefined,
             },
             true,
           );
         }
 
-        fixResult = { ...fixResult, actions: executedActions };
-        fixes.push(fixResult);
+        const createdOrMatchedIssueUrl =
+          executedActions.find(
+            (action) =>
+              (action.kind === "create_tooling_subissue" ||
+                action.kind === "create_codegen_subissue") &&
+              (action.postedUrl || action.matchedIssueUrl),
+          )?.postedUrl ??
+          followUpContext.toolingResolution?.matchedIssue?.html_url ??
+          followUpContext.codegenResolution?.matchedIssue?.html_url ??
+          fixResult.linkedIssueUrl;
+
+        fixResult = {
+          ...fixResult,
+          ...(createdOrMatchedIssueUrl ? { linkedIssueUrl: createdOrMatchedIssueUrl } : {}),
+          ...(specApproval ? { specApproval } : {}),
+          actions: executedActions,
+        };
+
+        // Register non-directly-fixable issues for ongoing conclusion monitoring.
+        if (
+          (fixResult.canFixDirectly === false || fixResult.status === "awaiting_conclusion") &&
+          fixResult.linkedIssueUrl &&
+          /\/issues\/\d+$/.test(fixResult.linkedIssueUrl)
+        ) {
+          await this.state.trackMonitoredIssue(
+            createMonitoredIssueRecord({
+              issueUrl: fixResult.linkedIssueUrl,
+              owner: triage.owner,
+              sourcePrNumber: pr.number,
+              findingId: finding.findingId,
+              reason: fixResult.reason,
+              initialCommentCount: matchedExistingIssue?.comments ?? 0,
+            }),
+          );
+        }
 
         await this.state.recordFindingResult(
           pr.number,
@@ -175,6 +314,9 @@ export class PrMonitorOrchestrator {
           fixResult,
         );
         await this.state.save();
+
+        triaged.push(triage);
+        fixes.push(fixResult);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`[PR #${pr.number}] Failed to process finding ${finding.findingId}: ${message}`);
@@ -207,6 +349,16 @@ export class PrMonitorOrchestrator {
   async processPrByNumber(prNumber: number): Promise<PrRunSummary> {
     const pr = await this.github.getPullRequest(this.config.monitorRepo, prNumber);
     return this.processPr(pr);
+  }
+
+  async checkMonitoredIssueUpdates(): Promise<IssueConclusionUpdate[]> {
+    if (!this.github.getIssue || !this.github.listIssueComments) {
+      return [];
+    }
+    return checkMonitoredIssues(this.state, {
+      getIssue: this.github.getIssue.bind(this.github),
+      listIssueComments: this.github.listIssueComments.bind(this.github),
+    });
   }
 
   async runSweep(): Promise<PrRunSummary[]> {
@@ -249,6 +401,15 @@ export class PrMonitorOrchestrator {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`[${startedAt}] Monitor sweep failed: ${message}`);
+      }
+
+      const updates = await this.checkMonitoredIssueUpdates();
+      if (updates.length > 0) {
+        for (const update of updates) {
+          console.log(
+            `[MONITORED ISSUE UPDATE] ${update.record.issueUrl} (state=${update.record.issueState}, newComments=${update.newComments.length})`,
+          );
+        }
       }
 
       if (signal?.aborted) {
@@ -296,10 +457,34 @@ export function formatSummary(summary: PrRunSummary): string {
       lines.push(
         `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} escalation=${triage.needsHumanEscalation}`,
       );
+      if (fix?.specApproval) {
+        lines.push(
+          `      [SPEC CHECK] status=${fix.specApproval.status} severity=${fix.specApproval.severity} | ${fix.specApproval.summary}`,
+        );
+      }
+      if (fix?.rootCauseAnalysis) {
+        const fixableTag =
+          fix.canFixDirectly !== undefined ? ` (canFixDirectly=${fix.canFixDirectly})` : "";
+        lines.push(`      [FIX ANALYSIS]${fixableTag} ${fix.rootCauseAnalysis}`);
+      }
+      if (fix?.edits && fix.edits.length > 0) {
+        const files = Array.from(new Set(fix.edits.map((e) => e.path))).join(", ");
+        lines.push(`      [FIX EDITS] ${fix.edits.length} edit(s) targeting: ${files}`);
+      }
       const actions = fix?.actions ?? [];
       for (const action of actions) {
         const stateTag = action.executed ? "APPLIED" : "PLANNED";
         lines.push(`      [${stateTag} ${action.kind}] ${action.summary}`);
+        if (action.matchedIssueUrl) {
+          lines.push(`        Matched Issue: ${action.matchedIssueUrl}`);
+        } else if (action.issueTitle) {
+          lines.push(`        Proposed Issue Title: ${action.issueTitle}`);
+        }
+        if (action.workflowRepo && action.workflowFile) {
+          lines.push(
+            `        Workflow: ${action.workflowRepo}/${action.workflowFile}@${action.workflowRef ?? "main"} (draft_only=${action.workflowInputs?.draft_only ?? "true"})`,
+          );
+        }
         if (action.commentBody) {
           const preview = action.commentBody.replace(/\r?\n/g, " | ");
           lines.push(`        Comment: ${preview}`);

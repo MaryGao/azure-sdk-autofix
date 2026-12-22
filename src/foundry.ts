@@ -307,7 +307,12 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
         number: context.pr.number,
         title: context.pr.title,
         url: context.pr.url,
+        headSha: context.pr.headSha,
         changedFiles: context.changedFiles.slice(0, 50),
+        ...(context.targetFilePath ? { targetFilePath: context.targetFilePath } : {}),
+        ...(context.targetFileContent
+          ? { targetFileContent: context.targetFileContent.slice(0, 16_000) }
+          : {}),
       },
     };
   }

@@ -56,6 +56,7 @@ export const TriageResultSchema = z.object({
   verdict: TriageVerdictSchema,
   confidence: z.enum(["high", "medium", "low"]),
   owner: DefectOwnerSchema,
+  targetRepo: z.string().optional(),
   evidence: z.string().min(1),
   fixTarget: z.string().optional(),
   validationPlan: z.string().optional(),
@@ -72,6 +73,7 @@ export const FixDispatchStatusSchema = z.enum([
   "skipped",
   "escalated",
   "dry_run",
+  "awaiting_conclusion",
 ]);
 
 export const PlannedActionKindSchema = z.enum([
@@ -79,8 +81,34 @@ export const PlannedActionKindSchema = z.enum([
   "reply_pr_comment",
   "comment_pr",
   "create_tooling_subissue",
+  "create_codegen_subissue",
   "dispatch_fix_agent",
 ]);
+
+export const SpecApprovalStatusSchema = z.enum([
+  "approved",
+  "unapproved",
+  "unknown",
+]);
+
+export const BreakingChangeSeveritySchema = z.enum([
+  "small_issue",
+  "major_blocker",
+  "unknown",
+]);
+
+export const SpecBreakingChangeCheckSchema = z.object({
+  status: SpecApprovalStatusSchema,
+  severity: BreakingChangeSeveritySchema,
+  specRepo: z.string().optional(),
+  specPrNumber: z.number().int().positive().optional(),
+  specPrUrl: z.string().url().optional(),
+  specCommitSha: z.string().optional(),
+  matchedLabels: z.array(z.string()),
+  summary: z.string().min(1),
+});
+
+export type SpecBreakingChangeCheck = z.infer<typeof SpecBreakingChangeCheckSchema>;
 
 export const PlannedActionSchema = z.object({
   kind: PlannedActionKindSchema,
@@ -89,21 +117,44 @@ export const PlannedActionSchema = z.object({
   replyToCommentId: z.number().int().positive().optional(),
   commentBody: z.string().optional(),
   issueTitle: z.string().optional(),
+  issueBody: z.string().optional(),
+  issueLabels: z.array(z.string()).optional(),
+  matchedIssueUrl: z.string().url().optional(),
   parentEpic: z.string().optional(),
+  workflowRepo: z.string().optional(),
+  workflowFile: z.string().optional(),
+  workflowRef: z.string().optional(),
+  workflowInputs: z.record(z.string(), z.string()).optional(),
   postedUrl: z.string().url().optional(),
   summary: z.string().min(1),
 });
 
 export type PlannedAction = z.infer<typeof PlannedActionSchema>;
 
+export const CodeEditSchema = z.object({
+  path: z.string().min(1),
+  oldText: z.string().min(1),
+  newText: z.string(),
+  description: z.string().min(1),
+});
+
+export type CodeEdit = z.infer<typeof CodeEditSchema>;
+
 export const FixDispatchResultSchema = z.object({
   findingId: z.string().min(1),
   status: FixDispatchStatusSchema,
   owner: DefectOwnerSchema,
   targetRepo: z.string().optional(),
+  canFixDirectly: z.boolean().optional(),
+  rootCauseAnalysis: z.string().optional(),
+  edits: z.array(CodeEditSchema).optional(),
+  prTitle: z.string().optional(),
+  prBody: z.string().optional(),
   draftPrUrl: z.string().url().optional(),
   linkedIssueUrl: z.string().url().optional(),
   prReplyComment: z.string().optional(),
+  validationCommand: z.string().optional(),
+  specApproval: SpecBreakingChangeCheckSchema.optional(),
   actions: z.array(PlannedActionSchema).optional(),
   reason: z.string().min(1),
 });
@@ -122,9 +173,26 @@ export const PrStateRecordSchema = z.object({
 
 export type PrStateRecord = z.infer<typeof PrStateRecordSchema>;
 
+export const MonitoredIssueRecordSchema = z.object({
+  issueUrl: z.string().url(),
+  repo: z.string().min(1),
+  issueNumber: z.number().int().positive(),
+  owner: DefectOwnerSchema,
+  sourcePrNumber: z.number().int().positive(),
+  findingId: z.string().min(1),
+  reason: z.string().min(1),
+  lastCheckedAt: z.string(),
+  lastCommentCount: z.number().int().nonnegative(),
+  issueState: z.enum(["open", "closed"]),
+  hasNewConclusion: z.boolean(),
+});
+
+export type MonitoredIssueRecord = z.infer<typeof MonitoredIssueRecordSchema>;
+
 export const MonitorStateSchema = z.object({
   version: z.literal(1),
   prs: z.record(z.string(), PrStateRecordSchema),
+  monitoredIssues: z.record(z.string(), MonitoredIssueRecordSchema).optional(),
 });
 
 export type MonitorState = z.infer<typeof MonitorStateSchema>;

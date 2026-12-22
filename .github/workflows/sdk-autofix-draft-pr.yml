@@ -1,0 +1,169 @@
+name: SDK Autofix Draft PR
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Target SDK repository (owner/repo)"
+        required: true
+        type: string
+        default: "Azure/azure-sdk-for-js"
+      source_pr_number:
+        description: "Originating AutoPR number"
+        required: true
+        type: string
+      source_head_sha:
+        description: "Originating AutoPR head SHA"
+        required: true
+        type: string
+      finding_id:
+        description: "Unique triaged finding ID"
+        required: true
+        type: string
+      fix_target:
+        description: "Maintained SDK file or package path to update"
+        required: true
+        type: string
+      validation_command:
+        description: "Build/test command to run before opening the draft PR"
+        required: true
+        type: string
+        default: "npm run build && npm test"
+      fix_summary:
+        description: "Concise summary of the confirmed SDK defect and fix"
+        required: true
+        type: string
+      edits_json:
+        description: "Optional JSON array of CodeEdit objects produced by the Fix Agent"
+        required: false
+        type: string
+        default: ""
+      draft_only:
+        description: "Safety invariant: must be 'true' (draft PR only)"
+        required: true
+        type: string
+        default: "true"
+      auto_approve:
+        description: "Safety invariant: must be 'false' (never auto-approve)"
+        required: true
+        type: string
+        default: "false"
+      auto_merge:
+        description: "Safety invariant: must be 'false' (never auto-merge)"
+        required: true
+        type: string
+        default: "false"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sdk-draft-fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce draft-only safety invariants
+        run: |
+          if [ "${{ inputs.draft_only }}" != "true" ]; then
+            echo "::error::draft_only must be 'true'. Refusing to run."
+            exit 1
+          fi
+          if [ "${{ inputs.auto_approve }}" != "false" ] || [ "${{ inputs.auto_merge }}" != "false" ]; then
+            echo "::error::auto_approve and auto_merge must both be 'false'. Refusing to run."
+            exit 1
+          fi
+
+      - name: Checkout autofix runner
+        uses: actions/checkout@v4
+        with:
+          path: autofix-runner
+
+      - name: Checkout target repository at source PR head SHA
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.target_repo }}
+          ref: ${{ inputs.source_head_sha }}
+          path: target-repo
+          token: ${{ secrets.SDK_AUTOFIX_TOKEN || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Create isolated autofix branch
+        working-directory: target-repo
+        env:
+          PR_NUMBER: ${{ inputs.source_pr_number }}
+          FINDING_ID: ${{ inputs.finding_id }}
+        run: |
+          SAFE_FINDING=$(echo "$FINDING_ID" | tr -c 'a-zA-Z0-9-' '-')
+          BRANCH="autofix/pr-${PR_NUMBER}-${SAFE_FINDING}"
+          git checkout -b "$BRANCH"
+          echo "AUTOFIX_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Apply structured Fix Agent edits atomically
+        env:
+          EDITS_JSON: ${{ inputs.edits_json }}
+          FIX_TARGET: ${{ inputs.fix_target }}
+          FIX_SUMMARY: ${{ inputs.fix_summary }}
+        run: |
+          echo "Target path: ${FIX_TARGET}"
+          echo "Fix summary: ${FIX_SUMMARY}"
+          if [ -z "${EDITS_JSON}" ]; then
+            echo "No structured edits_json provided; skipping patch application."
+            exit 0
+          fi
+          printf '%s' "${EDITS_JSON}" > "${RUNNER_TEMP}/edits.json"
+          cd autofix-runner
+          npm ci --ignore-scripts
+          npm run dev -- apply-fix "${RUNNER_TEMP}/edits.json" --repo-dir "../target-repo"
+
+      - name: Validate build and tests
+        working-directory: target-repo
+        env:
+          FIX_TARGET: ${{ inputs.fix_target }}
+          VALIDATION_CMD: ${{ inputs.validation_command }}
+        run: |
+          if git diff --quiet; then
+            echo "No file changes produced; skipping validation and draft PR creation."
+            echo "HAS_CHANGES=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "HAS_CHANGES=true" >> "$GITHUB_ENV"
+          echo "Running validation: ${VALIDATION_CMD}"
+          bash -lc "${VALIDATION_CMD}"
+
+      - name: Push branch and open Draft PR (never approve or merge)
+        if: env.HAS_CHANGES == 'true'
+        working-directory: target-repo
+        env:
+          GH_TOKEN: ${{ secrets.SDK_AUTOFIX_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          PR_NUMBER: ${{ inputs.source_pr_number }}
+          FINDING_ID: ${{ inputs.finding_id }}
+          FIX_TARGET: ${{ inputs.fix_target }}
+          FIX_SUMMARY: ${{ inputs.fix_summary }}
+          VALIDATION_CMD: ${{ inputs.validation_command }}
+        run: |
+          git config user.name "azure-sdk-autofix[bot]"
+          git config user.email "azure-sdk-autofix[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(autofix): address ${FINDING_ID} from PR #${PR_NUMBER}"
+          git push origin "HEAD:${AUTOFIX_BRANCH}"
+
+          gh pr create \
+            --repo "${TARGET_REPO}" \
+            --draft \
+            --head "${AUTOFIX_BRANCH}" \
+            --title "[Autofix Draft] Address ${FINDING_ID} from PR #${PR_NUMBER}" \
+            --body "$(cat <<EOF
+          Automated **draft** SDK fix generated for confirmed finding \`${FINDING_ID}\` on PR #${PR_NUMBER}.
+
+          - **Target:** \`${FIX_TARGET}\`
+          - **Summary:** ${FIX_SUMMARY}
+          - **Validation run:** \`${VALIDATION_CMD}\`
+          - **Safety:** Draft PR only — requires human review, approval, and merge.
+          EOF
+          )"

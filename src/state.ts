@@ -5,6 +5,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 import { AppConfig } from "./config.js";
 import {
   FixDispatchResult,
+  MonitoredIssueRecord,
   MonitorState,
   MonitorStateSchema,
   PrStateRecord,
@@ -24,6 +25,8 @@ export interface StateStore {
     fix?: FixDispatchResult,
   ): Promise<void>;
   touchPr(prNumber: number, headSha: string): Promise<void>;
+  trackMonitoredIssue(record: MonitoredIssueRecord): Promise<void>;
+  listMonitoredIssues(): Promise<MonitoredIssueRecord[]>;
   save(): Promise<void>;
 }
 
@@ -158,6 +161,17 @@ export class FileStateStore implements StateStore {
     this.ensurePr(prNumber, headSha);
   }
 
+  async trackMonitoredIssue(record: MonitoredIssueRecord): Promise<void> {
+    if (!this.state.monitoredIssues) {
+      this.state.monitoredIssues = {};
+    }
+    this.state.monitoredIssues[record.issueUrl] = record;
+  }
+
+  async listMonitoredIssues(): Promise<MonitoredIssueRecord[]> {
+    return Object.values(this.state.monitoredIssues ?? {});
+  }
+
   async save(): Promise<void> {
     const dir = path.dirname(this.filePath);
     mkdirSync(dir, { recursive: true });
@@ -209,6 +223,8 @@ export class AzureTableStateStore implements StateStore {
   private readonly partitionKey: string;
   private readonly cache = new Map<number, PrStateRecord | undefined>();
   private readonly dirtyPrNumbers = new Set<number>();
+  private monitoredIssuesCache?: Record<string, MonitoredIssueRecord>;
+  private monitoredIssuesDirty = false;
   private initialized = false;
 
   constructor(options: AzureTableStateStoreOptions) {
@@ -305,6 +321,41 @@ export class AzureTableStateStore implements StateStore {
     await this.ensurePr(prNumber, headSha);
   }
 
+  private async loadMonitoredIssues(): Promise<Record<string, MonitoredIssueRecord>> {
+    if (this.monitoredIssuesCache) {
+      return this.monitoredIssuesCache;
+    }
+    await this.init();
+    try {
+      const entity = await this.client.getEntity<{ stateJson: string }>(
+        this.partitionKey,
+        "monitored-issues",
+      );
+      this.monitoredIssuesCache = JSON.parse(entity.stateJson) as Record<
+        string,
+        MonitoredIssueRecord
+      >;
+    } catch (error) {
+      if (getHttpStatusCode(error) === 404) {
+        this.monitoredIssuesCache = {};
+      } else {
+        throw error;
+      }
+    }
+    return this.monitoredIssuesCache;
+  }
+
+  async trackMonitoredIssue(record: MonitoredIssueRecord): Promise<void> {
+    const map = await this.loadMonitoredIssues();
+    map[record.issueUrl] = record;
+    this.monitoredIssuesDirty = true;
+  }
+
+  async listMonitoredIssues(): Promise<MonitoredIssueRecord[]> {
+    const map = await this.loadMonitoredIssues();
+    return Object.values(map);
+  }
+
   async save(): Promise<void> {
     await this.init();
     for (const prNumber of [...this.dirtyPrNumbers]) {
@@ -323,6 +374,15 @@ export class AzureTableStateStore implements StateStore {
       };
       await this.client.upsertEntity(entity, "Replace");
       this.dirtyPrNumbers.delete(prNumber);
+    }
+    if (this.monitoredIssuesDirty && this.monitoredIssuesCache) {
+      const entity: TableEntity<{ stateJson: string }> = {
+        partitionKey: this.partitionKey,
+        rowKey: "monitored-issues",
+        stateJson: JSON.stringify(this.monitoredIssuesCache),
+      };
+      await this.client.upsertEntity(entity, "Replace");
+      this.monitoredIssuesDirty = false;
     }
   }
 }

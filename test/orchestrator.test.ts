@@ -57,6 +57,11 @@ function makeConfig(stateFile: string): AppConfig {
     enabledFixOwners: new Set(["sdk"]),
     escalationMention: "@MaryGao",
     toolingEpicIssue: "Azure/azure-sdk-for-js#41193",
+    toolingIssueLabels: ["Mgmt"],
+    codegenEpicIssue: "Azure/typespec-azure#6492",
+    codegenIssueLabels: ["emitter:typescript", "external:mgmt"],
+    sdkFixWorkflowFile: "sdk-autofix-draft-pr.yml",
+    sdkFixWorkflowRef: "main",
   };
 }
 
@@ -126,6 +131,13 @@ describe("Fix dispatch safety gate", () => {
     expect(
       shouldDispatchFix({ ...baseTriage, owner: "codegen" }, new Set(["sdk"])).allowed,
     ).toBe(false);
+    expect(
+      shouldDispatchFix({ ...baseTriage, owner: "service_team" }, new Set(["sdk", "tooling"]))
+        .allowed,
+    ).toBe(false);
+    expect(
+      shouldDispatchFix({ ...baseTriage, owner: "tooling" }, new Set(["sdk", "tooling"])).allowed,
+    ).toBe(true);
   });
 });
 
@@ -233,6 +245,18 @@ describe("PrMonitorOrchestrator idempotency and routing", () => {
     expect(secondRun.newFindings).toBe(0);
     expect(foundry.triageFinding).toHaveBeenCalledTimes(2);
     expect(foundry.dispatchFix).toHaveBeenCalledTimes(1);
+
+    // Non-Mgmt PRs are strictly out of scope and skipped before collecting findings.
+    const nonMgmtPr: PullRequestSummary = {
+      ...pr,
+      number: 41200,
+      title: "[AutoPR @azure-storage-blob]-generated-from-SDK Generation",
+      labels: ["Storage"],
+    };
+    const skippedRun = await orchestrator.processPr(nonMgmtPr);
+    expect(skippedRun.totalFindings).toBe(0);
+    expect(skippedRun.newFindings).toBe(0);
+    expect(github.collectPrFindings).toHaveBeenCalledTimes(2);
   });
 
   it("re-triages confirmed_issue and undetermined findings on headSha change while skipping no_issue and false_positive", async () => {
