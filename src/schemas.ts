@@ -140,6 +140,11 @@ export const CodeEditSchema = z.object({
 
 export type CodeEdit = z.infer<typeof CodeEditSchema>;
 
+const optionalUrlSchema = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().url().optional(),
+);
+
 export const FixDispatchResultSchema = z.object({
   findingId: z.string().min(1),
   status: FixDispatchStatusSchema,
@@ -150,8 +155,8 @@ export const FixDispatchResultSchema = z.object({
   edits: z.array(CodeEditSchema).optional(),
   prTitle: z.string().optional(),
   prBody: z.string().optional(),
-  draftPrUrl: z.string().url().optional(),
-  linkedIssueUrl: z.string().url().optional(),
+  draftPrUrl: optionalUrlSchema,
+  linkedIssueUrl: optionalUrlSchema,
   prReplyComment: z.string().optional(),
   validationCommand: z.string().optional(),
   specApproval: SpecBreakingChangeCheckSchema.optional(),

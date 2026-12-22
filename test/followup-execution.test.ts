@@ -7,7 +7,7 @@ import { AppConfig } from "../src/config.js";
 import { FoundryAgentClient } from "../src/foundry.js";
 import { GitHubIssueSummary, parseIssueRef, PullRequestSummary } from "../src/github.js";
 import { formatSummary, PrMonitorOrchestrator } from "../src/orchestrator.js";
-import { ReviewFinding, TriageResult } from "../src/schemas.js";
+import { FixDispatchResultSchema, ReviewFinding, TriageResult } from "../src/schemas.js";
 import {
   checkSpecBreakingChangeApproval,
   evaluateSpecBreakingChangeApproval,
@@ -589,5 +589,65 @@ describe("SDK draft-PR fix execution and preview vs --apply safety", () => {
     expect(rendered).toContain("Matched Issue: https://github.com/Azure/azure-sdk-for-js/issues/41195");
     expect(rendered).toContain("[SPEC CHECK] status=unapproved severity=major_blocker");
     expect(rendered).toContain("Major Blocker (Unapproved Breaking Change)");
+  });
+
+  it("matches generated-code / sovereign-cloud scope false positives to existing #41197 without opening a duplicate", () => {
+    const existingSubIssues: GitHubIssueSummary[] = [
+      {
+        id: 411970,
+        number: 41197,
+        title:
+          "[Review Agent - CCR] Suppress non-critical comments on generated SDK code (e.g. *Context.ts credentials.scopes)",
+        body: "Suppress routine comments on generated SDK source files.",
+        state: "open",
+        html_url: "https://github.com/Azure/azure-sdk-for-js/issues/41197",
+      },
+    ];
+    const finding: ReviewFinding = {
+      ...TOOLING_FINDING,
+      findingId: "review_comment:4744624978",
+      path: "sdk/guestconfiguration/arm-guestconfiguration/src/api/guestContext.ts",
+      body: "Sovereign clouds fail auth because default credentials.scopes points to public ARM.",
+    };
+    const triage: TriageResult = {
+      findingId: finding.findingId,
+      verdict: "false_positive",
+      confidence: "high",
+      owner: "tooling",
+      evidence: "Routine comment on generated SDK context code.",
+      reviewImprovementCandidate: "Avoid commenting on generated code except major bugs.",
+      needsHumanEscalation: false,
+    };
+
+    const match = findMatchingSubIssue(existingSubIssues, finding, triage);
+    expect(match.matchedIssue?.number).toBe(41197);
+  });
+
+  it("falls back to evidence when reviewImprovementCandidate is empty and accepts empty draftPrUrl", () => {
+    const proposed = buildProposedToolingIssue(
+      TOOLING_FINDING,
+      {
+        findingId: TOOLING_FINDING.findingId,
+        verdict: "confirmed_issue",
+        confidence: "high",
+        owner: "tooling",
+        evidence: "Changelog tool omitted dynamic version entry.",
+        reviewImprovementCandidate: "",
+        needsHumanEscalation: false,
+      },
+      "Azure/azure-sdk-for-js#41193",
+    );
+    expect(proposed.title).toBe("[Tooling] Changelog tool omitted dynamic version entry.");
+
+    const parsed = FixDispatchResultSchema.parse({
+      findingId: "review_comment:1",
+      status: "dispatched",
+      owner: "sdk",
+      draftPrUrl: "",
+      linkedIssueUrl: "   ",
+      reason: "Prepared draft edits",
+    });
+    expect(parsed.draftPrUrl).toBeUndefined();
+    expect(parsed.linkedIssueUrl).toBeUndefined();
   });
 });

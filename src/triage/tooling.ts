@@ -103,9 +103,9 @@ export function buildProposedToolingIssue(
       ? "[typespec-ts]"
       : "[Tooling]";
   const summarySource = (
-    triage.reviewImprovementCandidate ??
-    triage.evidence ??
-    finding.body
+    triage.reviewImprovementCandidate?.trim() ||
+    triage.evidence?.trim() ||
+    finding.body.trim()
   )
     .replace(/\r?\n+/g, " ")
     .trim();
@@ -129,8 +129,8 @@ export function buildProposedToolingIssue(
     triage.evidence,
   ];
 
-  if (triage.reviewImprovementCandidate) {
-    lines.push("", "## Review Improvement Candidate", triage.reviewImprovementCandidate);
+  if (triage.reviewImprovementCandidate?.trim()) {
+    lines.push("", "## Review Improvement Candidate", triage.reviewImprovementCandidate.trim());
   }
 
   lines.push("", "## Original Review Comment", `> ${finding.body.replace(/\r?\n/g, "\n> ")}`);
@@ -159,7 +159,36 @@ export function findMatchingSubIssue(
     }
   }
 
-  // 2. Token overlap between the finding/triage text and each sub-issue title + body.
+  // 2. Match known recurring generated-code false positives (e.g. *Context.ts credentials.scopes)
+  // against existing generated-code suppression sub-issues (such as #41197) so we never open duplicates.
+  if (triage.verdict === "false_positive" && triage.owner === "tooling") {
+    const combinedLower = [
+      triage.evidence,
+      triage.reviewImprovementCandidate ?? "",
+      finding.path ?? "",
+      finding.body,
+    ]
+      .join(" ")
+      .toLowerCase();
+    const isGeneratedCodeFp =
+      /generated\s+(?:arm\s+)?(?:sdk\s+)?(?:source\s+)?(?:code|files?)/.test(combinedLower) ||
+      /context\.ts/.test(combinedLower) ||
+      /credentials\.scopes|sovereign|cloudsetting|token\s+(?:scope|audience)/.test(combinedLower);
+    if (isGeneratedCodeFp) {
+      const existingGeneratedCodeIssue = subIssues.find((issue) => {
+        const titleLower = issue.title.toLowerCase();
+        return (
+          titleLower.includes("generated") &&
+          (titleLower.includes("code") || titleLower.includes("credentials.scopes"))
+        );
+      });
+      if (existingGeneratedCodeIssue) {
+        return { matchedIssue: existingGeneratedCodeIssue, score: 0.95 };
+      }
+    }
+  }
+
+  // 3. Token overlap between the finding/triage text and each sub-issue title + body.
   const queryText = [
     triage.evidence,
     triage.reviewImprovementCandidate ?? "",
