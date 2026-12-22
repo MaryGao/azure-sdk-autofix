@@ -6,13 +6,24 @@ import { AppConfig } from "../src/config.js";
 import { FoundryAgentClient } from "../src/foundry.js";
 import {
   classifyFindingSource,
+  deduplicateFindings,
+  GitHubApiError,
+  GitHubClient,
   isJsMgmtAutoPr,
   isNoiseComment,
+  parseNextPageUrl,
   PullRequestSummary,
 } from "../src/github.js";
-import { PrMonitorOrchestrator, shouldDispatchFix } from "../src/orchestrator.js";
+import { formatSummary, PrMonitorOrchestrator, shouldDispatchFix } from "../src/orchestrator.js";
 import { ReviewFinding, TriageResult } from "../src/schemas.js";
-import { FileStateStore } from "../src/state.js";
+import {
+  AzureTableStateStore,
+  createStateStore,
+  FileStateStore,
+  PrStateTableEntity,
+  sanitizeTableKey,
+  TableClientLike,
+} from "../src/state.js";
 
 const tempDirs: string[] = [];
 
@@ -31,7 +42,9 @@ function makeConfig(stateFile: string): AppConfig {
     monitorRepo: "Azure/azure-sdk-for-js",
     monitorIntervalMs: 1000,
     monitorPrLimit: 10,
+    stateStore: "file",
     stateFile,
+    azureStorageTableName: "prmonitorstate",
     foundryProjectEndpoint: "https://example.services.ai.azure.com/api/projects/poc",
     foundryApiVersion: "2025-11-15-preview",
     foundryTriageAgentName: "triage",
@@ -218,5 +231,566 @@ describe("PrMonitorOrchestrator idempotency and routing", () => {
     expect(secondRun.newFindings).toBe(0);
     expect(foundry.triageFinding).toHaveBeenCalledTimes(2);
     expect(foundry.dispatchFix).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-triages confirmed_issue and undetermined findings on headSha change while skipping no_issue and false_positive", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "js-sdk-poc-"));
+    tempDirs.push(tmpDir);
+    const stateFile = path.join(tmpDir, "state.json");
+
+    const prV1: PullRequestSummary = {
+      number: 41189,
+      title: "[AutoPR @azure-arm-machinelearning]-generated-from-SDK Generation",
+      url: "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+      headSha: "sha-111111111111",
+      author: "azure-sdk-automation[bot]",
+      labels: ["Mgmt"],
+      body: "",
+    };
+
+    const makeFinding = (
+      findingId: string,
+      commentId: number,
+      headSha: string,
+    ): ReviewFinding => ({
+      findingId,
+      repo: "Azure/azure-sdk-for-js",
+      prNumber: 41189,
+      prTitle: prV1.title,
+      prUrl: prV1.url,
+      headSha,
+      source: "copilot-code-review",
+      kind: "review_comment",
+      author: "Copilot",
+      commentId,
+      path: "sdk/machinelearning/arm-machinelearning/src/models/models.ts",
+      line: 10,
+      body: `Finding ${findingId}`,
+      createdAt: "2026-12-22T01:00:00Z",
+      url: `https://github.com/Azure/azure-sdk-for-js/pull/41189#discussion_r${commentId}`,
+    });
+
+    const findingsFor = (sha: string) => [
+      makeFinding("review_comment:1", 1, sha), // confirmed_issue -> re-triage on new sha
+      makeFinding("review_comment:2", 2, sha), // undetermined -> re-triage on new sha
+      makeFinding("review_comment:3", 3, sha), // no_issue -> stay skipped
+      makeFinding("review_comment:4", 4, sha), // false_positive -> stay skipped
+    ];
+
+    const github = {
+      listOpenJsAutoPrs: vi.fn(),
+      getPullRequest: vi.fn(),
+      getPrContext: vi.fn().mockImplementation(async (_repo: string, pr: PullRequestSummary) => ({
+        pr,
+        changedFiles: ["models.ts"],
+      })),
+      collectPrFindings: vi.fn().mockImplementation(async (_repo: string, pr: PullRequestSummary) =>
+        findingsFor(pr.headSha),
+      ),
+    };
+
+    const foundry: FoundryAgentClient = {
+      setupAgents: vi.fn().mockResolvedValue([]),
+      triageFinding: vi.fn().mockImplementation(async (finding: ReviewFinding) => {
+        if (finding.findingId === "review_comment:1") {
+          return {
+            findingId: finding.findingId,
+            verdict: "confirmed_issue",
+            confidence: "high",
+            owner: "tooling",
+            evidence: "Breaking change missing in changelog",
+            needsHumanEscalation: false,
+          };
+        }
+        if (finding.findingId === "review_comment:2") {
+          return {
+            findingId: finding.findingId,
+            verdict: "undetermined",
+            confidence: "medium",
+            owner: "unknown",
+            evidence: "Needs human check",
+            needsHumanEscalation: true,
+          };
+        }
+        if (finding.findingId === "review_comment:3") {
+          return {
+            findingId: finding.findingId,
+            verdict: "no_issue",
+            confidence: "high",
+            owner: "none",
+            evidence: "Clean",
+            needsHumanEscalation: false,
+          };
+        }
+        return {
+          findingId: finding.findingId,
+          verdict: "false_positive",
+          confidence: "high",
+          owner: "tooling",
+          evidence: "Overly strict rule",
+          needsHumanEscalation: false,
+        };
+      }),
+      dispatchFix: vi.fn(),
+    };
+
+    const state = new FileStateStore(stateFile);
+    const orchestrator = new PrMonitorOrchestrator(makeConfig(stateFile), github, foundry, state);
+
+    const run1 = await orchestrator.processPr(prV1);
+    expect(run1.newFindings).toBe(4);
+    expect(run1.headShaChanged).toBe(false);
+    expect(run1.retriagedFindings).toBe(0);
+
+    // Same headSha -> nothing re-processed
+    const run2 = await orchestrator.processPr(prV1);
+    expect(run2.newFindings).toBe(0);
+    expect(run2.headShaChanged).toBe(false);
+
+    // New commit pushed -> only confirmed_issue + undetermined re-triaged
+    const prV2: PullRequestSummary = { ...prV1, headSha: "sha-222222222222" };
+    const run3 = await orchestrator.processPr(prV2);
+    expect(run3.headShaChanged).toBe(true);
+    expect(run3.newFindings).toBe(2);
+    expect(run3.retriagedFindings).toBe(2);
+    expect(run3.triaged.map((t) => t.findingId)).toEqual([
+      "review_comment:1",
+      "review_comment:2",
+    ]);
+    expect(formatSummary(run3)).toContain("re-triaged on headSha change");
+    expect(formatSummary(run3)).toContain("PREVIEW (no GitHub comments posted");
+
+    // Subsequent poll on prV2 -> idempotent, nothing re-processed
+    const run4 = await orchestrator.processPr(prV2);
+    expect(run4.newFindings).toBe(0);
+    expect(run4.headShaChanged).toBe(false);
+  });
+
+  it("isolates per-PR and per-finding errors so failures do not abort sweeps or mark failed findings processed", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "js-sdk-poc-"));
+    tempDirs.push(tmpDir);
+    const stateFile = path.join(tmpDir, "state.json");
+
+    const failingPr: PullRequestSummary = {
+      number: 41001,
+      title: "[AutoPR @azure-arm-fail]-generated",
+      url: "https://github.com/Azure/azure-sdk-for-js/pull/41001",
+      headSha: "fail-sha",
+      author: "azure-sdk-automation[bot]",
+      labels: ["Mgmt"],
+      body: "",
+    };
+    const healthyPr: PullRequestSummary = {
+      number: 41002,
+      title: "[AutoPR @azure-arm-ok]-generated",
+      url: "https://github.com/Azure/azure-sdk-for-js/pull/41002",
+      headSha: "ok-sha",
+      author: "azure-sdk-automation[bot]",
+      labels: ["Mgmt"],
+      body: "",
+    };
+
+    const findings: ReviewFinding[] = [
+      {
+        findingId: "review_comment:201",
+        repo: "Azure/azure-sdk-for-js",
+        prNumber: 41002,
+        prTitle: healthyPr.title,
+        prUrl: healthyPr.url,
+        headSha: healthyPr.headSha,
+        source: "copilot-code-review",
+        kind: "review_comment",
+        author: "Copilot",
+        commentId: 201,
+        body: "Will throw transient Foundry error",
+        createdAt: "2026-12-22T01:00:00Z",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41002#discussion_r201",
+      },
+      {
+        findingId: "review_comment:202",
+        repo: "Azure/azure-sdk-for-js",
+        prNumber: 41002,
+        prTitle: healthyPr.title,
+        prUrl: healthyPr.url,
+        headSha: healthyPr.headSha,
+        source: "copilot-code-review",
+        kind: "review_comment",
+        author: "Copilot",
+        commentId: 202,
+        body: "Clean sibling finding",
+        createdAt: "2026-12-22T01:01:00Z",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41002#discussion_r202",
+      },
+    ];
+
+    const github = {
+      listOpenJsAutoPrs: vi.fn().mockResolvedValue([failingPr, healthyPr]),
+      getPullRequest: vi.fn(),
+      getPrContext: vi.fn().mockResolvedValue({ pr: healthyPr, changedFiles: [] }),
+      collectPrFindings: vi.fn().mockImplementation(async (_repo: string, pr: PullRequestSummary) => {
+        if (pr.number === 41001) {
+          throw new Error("Simulated PR fetch failure");
+        }
+        return findings;
+      }),
+    };
+
+    const foundry: FoundryAgentClient = {
+      setupAgents: vi.fn().mockResolvedValue([]),
+      triageFinding: vi.fn().mockImplementation(async (finding: ReviewFinding) => {
+        if (finding.findingId === "review_comment:201") {
+          throw new Error("Transient Foundry 503");
+        }
+        return {
+          findingId: finding.findingId,
+          verdict: "no_issue",
+          confidence: "high",
+          owner: "none",
+          evidence: "No issue",
+          needsHumanEscalation: false,
+        };
+      }),
+      dispatchFix: vi.fn(),
+    };
+
+    const state = new FileStateStore(stateFile);
+    const orchestrator = new PrMonitorOrchestrator(makeConfig(stateFile), github, foundry, state);
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const summaries = await orchestrator.runSweep();
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0].prNumber).toBe(41002);
+      expect(summaries[0].triaged.map((t) => t.findingId)).toEqual(["review_comment:202"]);
+      expect(summaries[0].failedFindings).toEqual([
+        { findingId: "review_comment:201", error: "Transient Foundry 503" },
+      ]);
+      expect(formatSummary(summaries[0])).toContain("Failed Findings (will retry on next sweep):");
+
+      // Failed finding must NOT be marked processed; succeeded finding MUST be marked processed.
+      expect(await state.hasProcessedFinding(41002, "review_comment:201", healthyPr.headSha)).toBe(
+        false,
+      );
+      expect(await state.hasProcessedFinding(41002, "review_comment:202", healthyPr.headSha)).toBe(
+        true,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});
+
+describe("Finding deduplication (#41189 vs #41191)", () => {
+  const basePr = {
+    repo: "Azure/azure-sdk-for-js",
+    prNumber: 41189,
+    prTitle: "[AutoPR @azure-arm-machinelearning]-generated",
+    prUrl: "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+    headSha: "d4bc366a39159dfa69b749eded1e470774179533",
+    createdAt: "2026-12-22T00:09:34Z",
+  };
+
+  it("drops Copilot and mgmt-reviewer top-level review summaries when inline review comments exist for the same review", () => {
+    const findings: ReviewFinding[] = [
+      {
+        ...basePr,
+        findingId: "review:6448856104",
+        source: "copilot-code-review",
+        kind: "review",
+        author: "copilot-pull-request-reviewer[bot]",
+        commentId: 6448856104,
+        body: "### Changes recommended\nSummary of inline comment.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41189#pullrequestreview-6448856104",
+      },
+      {
+        ...basePr,
+        findingId: "review_comment:5008137223",
+        source: "copilot-code-review",
+        kind: "review_comment",
+        author: "Copilot",
+        commentId: 5008137223,
+        reviewId: 6448856104,
+        path: "sdk/machinelearning/arm-machinelearning/src/models/models.ts",
+        line: 2799,
+        body: "Making provisioningState readonly is a source-breaking change.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41189#discussion_r5008137223",
+      },
+      {
+        ...basePr,
+        findingId: "review:6450774194",
+        source: "agentic-workflow",
+        kind: "review",
+        author: "github-actions[bot]",
+        commentId: 6450774194,
+        body: "Found one public API design issue.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41189#pullrequestreview-6450774194",
+      },
+      {
+        ...basePr,
+        findingId: "review_comment:5009760509",
+        source: "agentic-workflow",
+        kind: "review_comment",
+        author: "github-actions[bot]",
+        commentId: 5009760509,
+        reviewId: 6450774194,
+        path: "sdk/machinelearning/arm-machinelearning/review/arm-machinelearning-node.api.md",
+        line: 6306,
+        body: "Design Concern: provisioningState became readonly.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41189#discussion_r5009760509",
+      },
+    ];
+
+    const deduped = deduplicateFindings(findings);
+    expect(deduped.map((item) => item.findingId)).toEqual([
+      "review_comment:5008137223",
+      "review_comment:5009760509",
+    ]);
+  });
+
+  it("keeps standalone overview-only reviews (#41191) and human top-level reviews", () => {
+    const findings: ReviewFinding[] = [
+      {
+        ...basePr,
+        prNumber: 41191,
+        findingId: "review:6451136742",
+        source: "copilot-code-review",
+        kind: "review",
+        author: "copilot-pull-request-reviewer[bot]",
+        commentId: 6451136742,
+        body: "### Needs a closer look\nNo concrete defect reported.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41191#pullrequestreview-6451136742",
+      },
+      {
+        ...basePr,
+        prNumber: 41191,
+        findingId: "review:6452019097",
+        source: "agentic-workflow",
+        kind: "review",
+        author: "github-actions[bot]",
+        commentId: 6452019097,
+        body: "The public API changes are additive.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41191#pullrequestreview-6452019097",
+      },
+      {
+        ...basePr,
+        prNumber: 41191,
+        findingId: "review:7001",
+        source: "human",
+        kind: "review",
+        author: "MaryGao",
+        commentId: 7001,
+        body: "Overall looks good except one nit inline.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41191#pullrequestreview-7001",
+      },
+      {
+        ...basePr,
+        prNumber: 41191,
+        findingId: "review_comment:7002",
+        source: "human",
+        kind: "review_comment",
+        author: "MaryGao",
+        commentId: 7002,
+        reviewId: 7001,
+        path: "README.md",
+        line: 10,
+        body: "Minor typo here.",
+        url: "https://github.com/Azure/azure-sdk-for-js/pull/41191#discussion_r7002",
+      },
+    ];
+
+    const deduped = deduplicateFindings(findings);
+    expect(deduped.map((item) => item.findingId)).toEqual([
+      "review:6451136742",
+      "review:6452019097",
+      "review:7001",
+      "review_comment:7002",
+    ]);
+  });
+});
+
+describe("GitHubClient pagination and retry reliability", () => {
+  it("parses Link rel=next headers and paginates listOpenJsAutoPrs across pages", async () => {
+    expect(
+      parseNextPageUrl(
+        '<https://api.github.com/repos/Azure/azure-sdk-for-js/pulls?page=2>; rel="next", <https://api.github.com/repos/Azure/azure-sdk-for-js/pulls?page=5>; rel="last"',
+      ),
+    ).toBe("https://api.github.com/repos/Azure/azure-sdk-for-js/pulls?page=2");
+    expect(parseNextPageUrl('<https://api.github.com/x?page=1>; rel="prev"')).toBeUndefined();
+
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("page=2")) {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 41191,
+              title: "[AutoPR @azure-arm-containerservice]-generated",
+              html_url: "https://github.com/Azure/azure-sdk-for-js/pull/41191",
+              body: "",
+              head: { sha: "sha-2" },
+              user: { login: "azure-sdk-automation[bot]" },
+              labels: [{ name: "Mgmt" }],
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            number: 41200,
+            title: "Unrelated human PR",
+            html_url: "https://github.com/Azure/azure-sdk-for-js/pull/41200",
+            body: "",
+            head: { sha: "sha-1" },
+            user: { login: "someone" },
+            labels: [{ name: "Storage" }],
+          },
+        ]),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: '<https://api.github.com/repos/Azure/azure-sdk-for-js/pulls?state=open&page=2>; rel="next"',
+          },
+        },
+      );
+    });
+
+    const client = new GitHubClient("tok", {
+      fetchImpl: fetchMock,
+      sleepImpl: async () => {},
+    });
+
+    const prs = await client.listOpenJsAutoPrs("Azure/azure-sdk-for-js", 5);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(prs.map((p) => p.number)).toEqual([41191]);
+  });
+
+  it("retries 429 rate-limit and 503 transient errors with backoff and fails fast on 404", async () => {
+    const sleepCalls: number[] = [];
+    let attempt = 0;
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      attempt++;
+      if (attempt === 1) {
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "retry-after": "2" },
+        });
+      }
+      if (attempt === 2) {
+        return new Response("service unavailable", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          number: 41189,
+          title: "[AutoPR @azure-arm-machinelearning]-generated",
+          html_url: "https://github.com/Azure/azure-sdk-for-js/pull/41189",
+          body: "",
+          head: { sha: "abc" },
+          user: { login: "azure-sdk-automation[bot]" },
+          labels: [{ name: "Mgmt" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const client = new GitHubClient("tok", {
+      maxRetries: 3,
+      baseDelayMs: 100,
+      maxDelayMs: 5000,
+      fetchImpl: fetchMock,
+      sleepImpl: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+
+    const pr = await client.getPullRequest("Azure/azure-sdk-for-js", 41189);
+    expect(pr.number).toBe(41189);
+    expect(attempt).toBe(3);
+    expect(sleepCalls).toEqual([2000, 200]);
+
+    // 404 must not retry
+    const notFoundMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("not found", { status: 404 }),
+    );
+    const client404 = new GitHubClient("tok", {
+      maxRetries: 3,
+      fetchImpl: notFoundMock,
+      sleepImpl: async () => {},
+    });
+    await expect(client404.getPullRequest("Azure/azure-sdk-for-js", 999999)).rejects.toThrow(
+      GitHubApiError,
+    );
+    expect(notFoundMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AzureTableStateStore adapter", () => {
+  it("persists and reloads PR state with sanitized partition keys and dirty-only upserts", async () => {
+    expect(sanitizeTableKey("Azure/azure-sdk-for-js")).toBe("Azure_azure-sdk-for-js");
+
+    const rows = new Map<string, PrStateTableEntity>();
+    const createTable = vi.fn().mockRejectedValue({ statusCode: 409 });
+    const getEntity = vi.fn().mockImplementation(async (pk: string, rk: string) => {
+      const entity = rows.get(`${pk}|${rk}`);
+      if (!entity) {
+        throw { statusCode: 404 };
+      }
+      return entity;
+    });
+    const upsertEntity = vi.fn().mockImplementation(async (entity: PrStateTableEntity) => {
+      rows.set(`${entity.partitionKey}|${entity.rowKey}`, entity);
+    });
+
+    const fakeClient: TableClientLike = {
+      createTable,
+      getEntity: getEntity as TableClientLike["getEntity"],
+      upsertEntity: upsertEntity as TableClientLike["upsertEntity"],
+    };
+
+    const store = new AzureTableStateStore({
+      tableName: "prmonitorstate",
+      repo: "Azure/azure-sdk-for-js",
+      client: fakeClient,
+    });
+
+    expect(await store.getPrState(41189)).toBeUndefined();
+    expect(await store.hasProcessedFinding(41189, "review_comment:1", "sha-1")).toBe(false);
+
+    await store.recordFindingResult(41189, "sha-1", "review_comment:1", {
+      findingId: "review_comment:1",
+      verdict: "confirmed_issue",
+      confidence: "high",
+      owner: "tooling",
+      evidence: "Missing breaking change note",
+      needsHumanEscalation: false,
+    });
+    await store.save();
+
+    expect(createTable).toHaveBeenCalledTimes(1);
+    expect(upsertEntity).toHaveBeenCalledTimes(1);
+    expect(rows.has("Azure_azure-sdk-for-js|pr-41189")).toBe(true);
+
+    // Calling save() again with no changes should not upsert
+    await store.save();
+    expect(upsertEntity).toHaveBeenCalledTimes(1);
+
+    // New store instance reading from the same backing table sees persisted state & re-triage rules
+    const reader = new AzureTableStateStore({
+      tableName: "prmonitorstate",
+      repo: "Azure/azure-sdk-for-js",
+      client: fakeClient,
+    });
+    expect(await reader.hasProcessedFinding(41189, "review_comment:1", "sha-1")).toBe(true);
+    expect(await reader.hasProcessedFinding(41189, "review_comment:1", "sha-2")).toBe(false);
+
+    const fileStore = createStateStore({
+      stateStore: "file",
+      stateFile: path.join(os.tmpdir(), "unused.json"),
+      azureStorageTableName: "prmonitorstate",
+      monitorRepo: "Azure/azure-sdk-for-js",
+    });
+    expect(fileStore).toBeInstanceOf(FileStateStore);
   });
 });

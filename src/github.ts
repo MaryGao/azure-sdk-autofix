@@ -35,6 +35,7 @@ interface GitHubReviewResponse {
 
 interface GitHubReviewCommentResponse {
   id: number;
+  pull_request_review_id?: number | null;
   body: string;
   path?: string;
   line?: number | null;
@@ -99,26 +100,245 @@ export function isNoiseComment(author: string, body: string): boolean {
   return NOISE_BODY_MARKERS.some((marker) => trimmed.includes(marker));
 }
 
+const AUTOMATED_REVIEW_SOURCES = new Set<ReviewFinding["source"]>([
+  "copilot-code-review",
+  "agentic-workflow",
+]);
+
+/**
+ * Removes duplicate findings by findingId and drops top-level automated review
+ * summaries (Copilot / mgmt-reviewer) when the same review also emitted one or
+ * more inline review comments. Standalone overview-only reviews (with no inline
+ * comments attached to that review) and human reviews are preserved.
+ */
+export function deduplicateFindings(findings: ReviewFinding[]): ReviewFinding[] {
+  const seenIds = new Set<string>();
+  const unique: ReviewFinding[] = [];
+  for (const finding of findings) {
+    if (seenIds.has(finding.findingId)) {
+      continue;
+    }
+    seenIds.add(finding.findingId);
+    unique.push(finding);
+  }
+
+  const reviewIdsWithInlineComments = new Set<number>();
+  for (const finding of unique) {
+    if (finding.kind === "review_comment" && finding.reviewId !== undefined) {
+      reviewIdsWithInlineComments.add(finding.reviewId);
+    }
+  }
+
+  return unique.filter((finding) => {
+    if (
+      finding.kind === "review" &&
+      AUTOMATED_REVIEW_SOURCES.has(finding.source) &&
+      reviewIdsWithInlineComments.has(finding.commentId)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function parseNextPageUrl(linkHeader: string | null): string | undefined {
+  if (!linkHeader) {
+    return undefined;
+  }
+  for (const part of linkHeader.split(",")) {
+    const match = part.match(/<([^>]+)>;\s*rel="([^"]+)"/);
+    if (match && match[2] === "next") {
+      return match[1];
+    }
+  }
+  return undefined;
+}
+
+export class GitHubApiError extends Error {
+  constructor(
+    public readonly apiPath: string,
+    public readonly status: number,
+    public readonly retryable: boolean,
+    public readonly responseBody: string,
+  ) {
+    super(`GitHub API ${apiPath} failed (${status}): ${responseBody}`);
+    this.name = "GitHubApiError";
+  }
+}
+
+export interface GitHubClientOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  requestTimeoutMs?: number;
+  fetchImpl?: typeof fetch;
+  sleepImpl?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_MAX_PAGES = 20;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitedStatus(status: number, headers: Headers, body: string): boolean {
+  if (status === 429) {
+    return true;
+  }
+  if (status !== 403) {
+    return false;
+  }
+  if (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after")) {
+    return true;
+  }
+  return /rate limit/i.test(body);
+}
+
+function isRetryableStatus(status: number, headers: Headers, body: string): boolean {
+  if (status >= 500 && status <= 599) {
+    return true;
+  }
+  return isRateLimitedStatus(status, headers, body);
+}
+
+function computeRetryDelayMs(
+  attempt: number,
+  headers: Headers | undefined,
+  baseDelayMs: number,
+  maxDelayMs: number,
+): number {
+  const retryAfter = headers?.get("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, maxDelayMs);
+    }
+    const retryDate = Date.parse(retryAfter);
+    if (Number.isFinite(retryDate)) {
+      return Math.min(Math.max(0, retryDate - Date.now()), maxDelayMs);
+    }
+  }
+
+  const rateLimitReset = headers?.get("x-ratelimit-reset");
+  if (rateLimitReset && headers?.get("x-ratelimit-remaining") === "0") {
+    const resetEpochSec = Number(rateLimitReset);
+    if (Number.isFinite(resetEpochSec)) {
+      const waitMs = Math.max(0, resetEpochSec * 1000 - Date.now() + 1000);
+      return Math.min(waitMs, maxDelayMs);
+    }
+  }
+
+  return Math.min(baseDelayMs * 2 ** attempt, maxDelayMs);
+}
+
 export class GitHubClient {
-  constructor(private readonly token: string) {}
+  private readonly maxRetries: number;
+  private readonly baseDelayMs: number;
+  private readonly maxDelayMs: number;
+  private readonly requestTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private readonly sleepImpl: (ms: number) => Promise<void>;
+
+  constructor(
+    private readonly token: string,
+    options: GitHubClientOptions = {},
+  ) {
+    this.maxRetries = options.maxRetries ?? 3;
+    this.baseDelayMs = options.baseDelayMs ?? 1000;
+    this.maxDelayMs = options.maxDelayMs ?? 30000;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30000;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.sleepImpl = options.sleepImpl ?? defaultSleep;
+  }
+
+  private resolveUrl(apiPathOrUrl: string): string {
+    if (apiPathOrUrl.startsWith("https://") || apiPathOrUrl.startsWith("http://")) {
+      return apiPathOrUrl;
+    }
+    return `https://api.github.com${apiPathOrUrl}`;
+  }
+
+  private async requestWithResponse<T>(
+    apiPathOrUrl: string,
+    init?: RequestInit,
+  ): Promise<{ data: T; headers: Headers }> {
+    const url = this.resolveUrl(apiPathOrUrl);
+
+    for (let attempt = 0; ; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+      try {
+        const response = await this.fetchImpl(url, {
+          ...init,
+          signal: init?.signal ?? controller.signal,
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${this.token}`,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "azure-sdk-autofix",
+            ...(init?.body ? { "Content-Type": "application/json" } : {}),
+            ...(init?.headers ?? {}),
+          },
+        });
+
+        if (response.ok) {
+          const data = (await response.json()) as T;
+          return { data, headers: response.headers };
+        }
+
+        const text = await response.text();
+        const retryable = isRetryableStatus(response.status, response.headers, text);
+        if (retryable && attempt < this.maxRetries) {
+          const delayMs = computeRetryDelayMs(
+            attempt,
+            response.headers,
+            this.baseDelayMs,
+            this.maxDelayMs,
+          );
+          await this.sleepImpl(delayMs);
+          continue;
+        }
+
+        throw new GitHubApiError(apiPathOrUrl, response.status, retryable, text);
+      } catch (error) {
+        if (error instanceof GitHubApiError) {
+          throw error;
+        }
+        if (attempt < this.maxRetries) {
+          const delayMs = computeRetryDelayMs(attempt, undefined, this.baseDelayMs, this.maxDelayMs);
+          await this.sleepImpl(delayMs);
+          continue;
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
 
   private async request<T>(apiPath: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`https://api.github.com${apiPath}`, {
-      ...init,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "azure-sdk-autofix",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-        ...(init?.headers ?? {}),
-      },
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`GitHub API ${apiPath} failed (${response.status}): ${text}`);
+    const { data } = await this.requestWithResponse<T>(apiPath, init);
+    return data;
+  }
+
+  private async requestPaginated<T>(
+    initialApiPath: string,
+    options: { maxPages?: number; shouldStop?: (items: T[]) => boolean } = {},
+  ): Promise<T[]> {
+    const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
+    const collected: T[] = [];
+    let nextUrl: string | undefined = initialApiPath;
+
+    for (let page = 0; nextUrl && page < maxPages; page++) {
+      const { data, headers } = await this.requestWithResponse<T[]>(nextUrl);
+      collected.push(...data);
+      if (options.shouldStop?.(collected)) {
+        break;
+      }
+      nextUrl = parseNextPageUrl(headers.get("link"));
     }
-    return (await response.json()) as T;
+
+    return collected;
   }
 
   async replyToReviewComment(
@@ -166,17 +386,34 @@ export class GitHubClient {
 
   async listOpenJsAutoPrs(repo: string, limit = 20): Promise<PullRequestSummary[]> {
     const perPage = Math.min(Math.max(limit * 2, 30), 100);
-    const rawPrs = await this.request<GitHubPrResponse[]>(
+    const matching: PullRequestSummary[] = [];
+    const seenPrNumbers = new Set<number>();
+
+    await this.requestPaginated<GitHubPrResponse>(
       `/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=${perPage}`,
+      {
+        maxPages: 10,
+        shouldStop: (items) => {
+          for (const raw of items) {
+            if (seenPrNumbers.has(raw.number)) {
+              continue;
+            }
+            seenPrNumbers.add(raw.number);
+            const summary = this.toSummary(raw);
+            if (isJsMgmtAutoPr(summary)) {
+              matching.push(summary);
+            }
+          }
+          return matching.length >= limit;
+        },
+      },
     );
-    return rawPrs
-      .map((raw) => this.toSummary(raw))
-      .filter((pr) => isJsMgmtAutoPr(pr))
-      .slice(0, limit);
+
+    return matching.slice(0, limit);
   }
 
   async getPrContext(repo: string, pr: PullRequestSummary): Promise<PullRequestContext> {
-    const files = await this.request<GitHubPrFileResponse[]>(
+    const files = await this.requestPaginated<GitHubPrFileResponse>(
       `/repos/${repo}/pulls/${pr.number}/files?per_page=100`,
     );
     return {
@@ -187,13 +424,13 @@ export class GitHubClient {
 
   async collectPrFindings(repo: string, pr: PullRequestSummary): Promise<ReviewFinding[]> {
     const [reviews, reviewComments, issueComments] = await Promise.all([
-      this.request<GitHubReviewResponse[]>(
+      this.requestPaginated<GitHubReviewResponse>(
         `/repos/${repo}/pulls/${pr.number}/reviews?per_page=100`,
       ),
-      this.request<GitHubReviewCommentResponse[]>(
+      this.requestPaginated<GitHubReviewCommentResponse>(
         `/repos/${repo}/pulls/${pr.number}/comments?per_page=100`,
       ),
-      this.request<GitHubIssueCommentResponse[]>(
+      this.requestPaginated<GitHubIssueCommentResponse>(
         `/repos/${repo}/issues/${pr.number}/comments?per_page=100`,
       ),
     ]);
@@ -231,6 +468,10 @@ export class GitHubClient {
         continue;
       }
       const line = comment.line ?? comment.original_line ?? undefined;
+      const reviewId =
+        comment.pull_request_review_id && comment.pull_request_review_id > 0
+          ? comment.pull_request_review_id
+          : undefined;
       findings.push(
         ReviewFindingSchema.parse({
           findingId: `review_comment:${comment.id}`,
@@ -243,6 +484,7 @@ export class GitHubClient {
           kind: "review_comment",
           author,
           commentId: comment.id,
+          reviewId,
           path: comment.path,
           line: line && line > 0 ? line : undefined,
           body: comment.body.trim(),
@@ -276,6 +518,6 @@ export class GitHubClient {
       );
     }
 
-    return findings;
+    return deduplicateFindings(findings);
   }
 }

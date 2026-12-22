@@ -3,12 +3,17 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DefectOwner, DefectOwnerSchema } from "./schemas.js";
 
+export type StateStoreType = "file" | "azure-table";
+
 export interface AppConfig {
   githubToken: string;
   monitorRepo: string;
   monitorIntervalMs: number;
   monitorPrLimit: number;
+  stateStore: StateStoreType;
   stateFile: string;
+  azureStorageTableEndpoint?: string;
+  azureStorageTableName: string;
   foundryProjectEndpoint: string;
   foundryApiVersion: string;
   foundryTriageAgentName: string;
@@ -100,12 +105,28 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     );
   }
 
+  const rawStateStore = (process.env.STATE_STORE ?? "file").trim().toLowerCase();
+  if (rawStateStore !== "file" && rawStateStore !== "azure-table") {
+    throw new Error(`Invalid STATE_STORE value "${rawStateStore}". Expected "file" or "azure-table".`);
+  }
+  const stateStore: StateStoreType = rawStateStore;
+  const azureStorageTableEndpoint =
+    process.env.AZURE_STORAGE_TABLE_ENDPOINT?.trim() || undefined;
+  if (stateStore === "azure-table" && !azureStorageTableEndpoint) {
+    throw new Error(
+      "AZURE_STORAGE_TABLE_ENDPOINT is required when STATE_STORE=azure-table.",
+    );
+  }
+
   return {
     githubToken: resolveGithubToken(),
     monitorRepo: (process.env.MONITOR_REPO ?? "Azure/azure-sdk-for-js").trim(),
     monitorIntervalMs: Number(process.env.MONITOR_INTERVAL_MS ?? "60000"),
     monitorPrLimit: Number(process.env.MONITOR_PR_LIMIT ?? "20"),
+    stateStore,
     stateFile: path.resolve(cwd, process.env.STATE_FILE ?? ".state/monitor-state.json"),
+    azureStorageTableEndpoint,
+    azureStorageTableName: (process.env.AZURE_STORAGE_TABLE_NAME ?? "prmonitorstate").trim(),
     foundryProjectEndpoint,
     foundryApiVersion: (process.env.FOUNDRY_API_VERSION ?? "2025-11-15-preview").trim(),
     foundryTriageAgentName: (process.env.FOUNDRY_TRIAGE_AGENT_NAME ?? "azure-sdk-autofix-triage").trim(),

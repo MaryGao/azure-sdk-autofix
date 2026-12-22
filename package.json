@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@azure/data-tables": "^13.3.2",
     "@azure/identity": "^4.10.0",
     "zod": "^3.25.0"
   },

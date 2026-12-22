@@ -4,10 +4,10 @@ Autonomous Azure SDK review, triage, and autofix workflow powered by **Microsoft
 
 ## Architecture
 
-1. **Review Collector (`src/github.ts`)** — Polls open JS management-plane AutoPRs in `Azure/azure-sdk-for-js` (`azure-sdk-automation[bot]`, `Mgmt` label / `[AutoPR ...]` title), collects PR reviews, inline review comments, and review-relevant issue comments, and filters out CI status noise.
-2. **State Store (`src/state.ts`)** — Tracks processed finding IDs and `headSha` per PR so restarts and repeated polls are idempotent. Swappable for Azure Table Storage or Cosmos DB when deployed.
-3. **Foundry Triage Agent (`src/foundry.ts`, `prompts/triage-agent.md`)** — Classifies each finding as `confirmed_issue`, `false_positive`, or `undetermined`, identifies the owning source (`spec`, `codegen`, `sdk`, `tooling`, `unknown`), and returns a strict JSON `TriageResult`.
-4. **Foundry Fix Agent (`src/foundry.ts`, `prompts/fix-agent.md`)** — Only invoked for `confirmed_issue` findings whose owner is in `ENABLED_FIX_OWNERS` and that do not require human escalation. Draft-PR boundary only (no autonomous approval or merge).
+1. **Review Collector (`src/github.ts`)** — Paginates open JS management-plane AutoPRs in `Azure/azure-sdk-for-js` (`azure-sdk-automation[bot]`, `Mgmt` label / `[AutoPR ...]` title) with rate-limit/transient-error retry and backoff, collects PR reviews, inline review comments, and review-relevant issue comments, filters CI noise, and deduplicates automated top-level review summaries (Copilot / `mgmt-reviewer`) when inline comments exist for the same review while keeping standalone overview-only reviews.
+2. **State Store (`src/state.ts`)** — Tracks processed finding IDs and per-finding `headSha` so unchanged commits are idempotent while `confirmed_issue` and `undetermined` findings are re-triaged when `headSha` changes. Supports `FileStateStore` (`STATE_STORE=file`, local default) and `AzureTableStateStore` (`STATE_STORE=azure-table`, Entra ID / Managed Identity via `DefaultAzureCredential`).
+3. **Foundry Triage Agent (`src/foundry.ts`, `prompts/triage-agent.md`)** — Classifies each finding as `confirmed_issue`, `false_positive`, `no_issue`, or `undetermined`, identifies the owning source (`spec`, `codegen`, `sdk`, `tooling`, `service_team`, `none`, `unknown`), and returns a strict JSON `TriageResult`.
+4. **Foundry Fix Agent & Preview-First Action Summary (`src/foundry.ts`, `src/actions.ts`, `prompts/fix-agent.md`)** — Only dispatches for `confirmed_issue` findings whose owner is in `ENABLED_FIX_OWNERS` and that do not require human escalation. Prints a preview-first Action Summary on every run (`POST_GITHUB_ACTIONS=false` by default; pass `--apply` or `POST_GITHUB_ACTIONS=true` to post to GitHub).
 
 ## Quick Start
 
@@ -56,6 +56,21 @@ npm run dev -- monitor
 
 ## Deploying as a Long-Running Job
 
-- **Azure Container Apps** (always-on worker running `npm start -- monitor`) or **Azure Container Apps Job / Azure Functions Timer Trigger** (`npm start -- monitor --once`).
-- Replace `FileStateStore` in `src/state.ts` with Azure Table Storage or Cosmos DB backed by Managed Identity.
-- Use `DefaultAzureCredential` (already wired in `src/foundry.ts`) to authenticate to Microsoft Foundry without static API keys.
+1. **Build the container image** using `Dockerfile`:
+   ```bash
+   docker build -t <acr>.azurecr.io/azure-sdk-autofix:latest .
+   docker push <acr>.azurecr.io/azure-sdk-autofix:latest
+   ```
+2. **Deploy the Azure Container Apps Scheduled Job + Azure Table Storage** (`infra/monitor.bicep`):
+   ```bash
+   az deployment group create \
+     --resource-group rg-azure-sdk-autofix \
+     --template-file infra/monitor.bicep \
+     --parameters containerImage=<acr>.azurecr.io/azure-sdk-autofix:latest \
+                  foundryProjectEndpoint=<foundry-endpoint> \
+                  foundryAccountName=<foundry-account-name> \
+                  githubToken=<github-token>
+   ```
+   - Uses `STATE_STORE=azure-table` with `allowSharedKeyAccess: false` and Managed Identity RBAC (`Storage Table Data Contributor` + `Azure AI User`).
+   - Runs `node dist/cli.js monitor --once` on a 5-minute cron schedule with `POST_GITHUB_ACTIONS=false` by default (preview-first Action Summary in Log Analytics).
+   - For an always-on worker instead of a scheduled job, run the same image with its default `CMD ["node", "dist/cli.js", "monitor"]`.
