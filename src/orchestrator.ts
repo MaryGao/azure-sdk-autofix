@@ -1,14 +1,27 @@
+import {
+  buildFollowUpActions,
+  executeFollowUpActions,
+  GitHubActionWriter,
+} from "./actions.js";
 import { AppConfig } from "./config.js";
 import { FoundryAgentClient } from "./foundry.js";
 import { GitHubClient, PullRequestSummary } from "./github.js";
-import { DefectOwner, FixDispatchResult, ReviewFinding, TriageResult } from "./schemas.js";
+import {
+  DefectOwner,
+  FixDispatchResult,
+  PlannedAction,
+  ReviewFinding,
+  TriageResult,
+} from "./schemas.js";
 import { StateStore } from "./state.js";
 
 export interface PrRunSummary {
   prNumber: number;
   prTitle: string;
+  prUrl: string;
   totalFindings: number;
   newFindings: number;
+  postGithubActions: boolean;
   triaged: TriageResult[];
   fixes: FixDispatchResult[];
 }
@@ -48,7 +61,8 @@ export class PrMonitorOrchestrator {
     private readonly github: Pick<
       GitHubClient,
       "listOpenJsAutoPrs" | "getPullRequest" | "getPrContext" | "collectPrFindings"
-    >,
+    > &
+      Partial<GitHubActionWriter>,
     private readonly foundry: FoundryAgentClient,
     private readonly state: StateStore,
   ) {}
@@ -68,8 +82,10 @@ export class PrMonitorOrchestrator {
       return {
         prNumber: pr.number,
         prTitle: pr.title,
+        prUrl: pr.url,
         totalFindings: findings.length,
         newFindings: 0,
+        postGithubActions: this.config.postGithubActions,
         triaged,
         fixes,
       };
@@ -96,6 +112,27 @@ export class PrMonitorOrchestrator {
           reason: `${gate.reason}${escalationSuffix}`,
         };
       }
+
+      const planned = buildFollowUpActions(finding, triage, this.config, fixResult);
+      let executedActions: PlannedAction[] = planned;
+      if (
+        this.config.postGithubActions &&
+        this.github.replyToReviewComment &&
+        this.github.createIssueComment
+      ) {
+        executedActions = await executeFollowUpActions(
+          this.config.monitorRepo,
+          pr.number,
+          planned,
+          {
+            replyToReviewComment: this.github.replyToReviewComment.bind(this.github),
+            createIssueComment: this.github.createIssueComment.bind(this.github),
+          },
+          true,
+        );
+      }
+
+      fixResult = { ...fixResult, actions: executedActions };
       fixes.push(fixResult);
 
       this.state.recordFindingResult(pr.number, pr.headSha, finding.findingId, triage, fixResult);
@@ -105,8 +142,10 @@ export class PrMonitorOrchestrator {
     return {
       prNumber: pr.number,
       prTitle: pr.title,
+      prUrl: pr.url,
       totalFindings: findings.length,
       newFindings: newFindings.length,
+      postGithubActions: this.config.postGithubActions,
       triaged,
       fixes,
     };
@@ -169,15 +208,39 @@ export class PrMonitorOrchestrator {
 }
 
 export function formatSummary(summary: PrRunSummary): string {
+  const modeLabel = summary.postGithubActions
+    ? "LIVE (GitHub actions applied)"
+    : "PREVIEW (no GitHub comments posted; pass --apply or POST_GITHUB_ACTIONS=true to post)";
   const lines = [
     `PR #${summary.prNumber}: ${summary.prTitle}`,
+    `  URL: ${summary.prUrl}`,
+    `  Mode: ${modeLabel}`,
     `  Findings: ${summary.totalFindings} total, ${summary.newFindings} new`,
   ];
+
+  if (summary.triaged.length === 0) {
+    lines.push("  Actions: none (no new findings)");
+    return lines.join("\n");
+  }
+
+  lines.push("  Action Summary:");
   for (const triage of summary.triaged) {
     const fix = summary.fixes.find((item) => item.findingId === triage.findingId);
     lines.push(
-      `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} fix=${fix?.status ?? "none"} (${fix?.reason ?? triage.evidence})`,
+      `  - ${triage.findingId}: verdict=${triage.verdict} owner=${triage.owner} escalation=${triage.needsHumanEscalation}`,
     );
+    const actions = fix?.actions ?? [];
+    for (const action of actions) {
+      const stateTag = action.executed ? "APPLIED" : "PLANNED";
+      lines.push(`      [${stateTag} ${action.kind}] ${action.summary}`);
+      if (action.commentBody) {
+        const preview = action.commentBody.replace(/\r?\n/g, " | ");
+        lines.push(`        Comment: ${preview}`);
+      }
+      if (action.postedUrl) {
+        lines.push(`        Posted: ${action.postedUrl}`);
+      }
+    }
   }
   return lines.join("\n");
 }

@@ -16,6 +16,7 @@ export interface AppConfig {
   foundryModelDeployment: string;
   foundryApiKey?: string;
   dryRun: boolean;
+  postGithubActions: boolean;
   enabledFixOwners: Set<DefectOwner>;
   escalationMention: string;
   toolingEpicIssue: string;
@@ -90,6 +91,8 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
   loadDotEnv(cwd);
 
   const dryRun = (process.env.DRY_RUN ?? "true").toLowerCase() === "true";
+  const postGithubActions =
+    (process.env.POST_GITHUB_ACTIONS ?? "false").toLowerCase() === "true";
   const foundryProjectEndpoint = (process.env.FOUNDRY_PROJECT_ENDPOINT ?? "").trim();
   if (!dryRun && !foundryProjectEndpoint) {
     throw new Error(
@@ -110,7 +113,8 @@ export function loadConfig(cwd = process.cwd()): AppConfig {
     foundryModelDeployment: (process.env.FOUNDRY_MODEL_DEPLOYMENT ?? "gpt-4.1").trim(),
     foundryApiKey: process.env.FOUNDRY_API_KEY?.trim() || undefined,
     dryRun,
-    enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS),
+    postGithubActions,
+    enabledFixOwners: parseEnabledOwners(process.env.ENABLED_FIX_OWNERS ?? "sdk,tooling"),
     escalationMention: (process.env.ESCALATION_MENTION ?? "@MaryGao").trim(),
     toolingEpicIssue: (process.env.TOOLING_EPIC_ISSUE ?? "Azure/azure-sdk-for-js#41193").trim(),
   };

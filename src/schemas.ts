@@ -73,6 +73,28 @@ export const FixDispatchStatusSchema = z.enum([
   "dry_run",
 ]);
 
+export const PlannedActionKindSchema = z.enum([
+  "none",
+  "reply_pr_comment",
+  "comment_pr",
+  "create_tooling_subissue",
+  "dispatch_fix_agent",
+]);
+
+export const PlannedActionSchema = z.object({
+  kind: PlannedActionKindSchema,
+  executed: z.boolean(),
+  targetUrl: z.string().url().optional(),
+  replyToCommentId: z.number().int().positive().optional(),
+  commentBody: z.string().optional(),
+  issueTitle: z.string().optional(),
+  parentEpic: z.string().optional(),
+  postedUrl: z.string().url().optional(),
+  summary: z.string().min(1),
+});
+
+export type PlannedAction = z.infer<typeof PlannedActionSchema>;
+
 export const FixDispatchResultSchema = z.object({
   findingId: z.string().min(1),
   status: FixDispatchStatusSchema,
@@ -81,6 +103,7 @@ export const FixDispatchResultSchema = z.object({
   draftPrUrl: z.string().url().optional(),
   linkedIssueUrl: z.string().url().optional(),
   prReplyComment: z.string().optional(),
+  actions: z.array(PlannedActionSchema).optional(),
   reason: z.string().min(1),
 });
 

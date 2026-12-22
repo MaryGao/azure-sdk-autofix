@@ -9,11 +9,11 @@ import { FileStateStore } from "./state.js";
 
 function printUsage(): void {
   console.log(`Usage:
-  npm run dev -- setup-agents        Register Triage and Fix agents in Microsoft Foundry
-  npm run dev -- eval                Evaluate live Foundry Triage Agent against golden test cases
-  npm run dev -- pr <prNumber>       Collect and triage findings for a single PR
-  npm run dev -- monitor --once      Run one sweep across open JS AutoPRs
-  npm run dev -- monitor             Run the continuous long-running PR monitor`);
+  npm run dev -- setup-agents              Register Triage and Fix agents in Microsoft Foundry
+  npm run dev -- eval                      Evaluate live Foundry Triage Agent against golden test cases
+  npm run dev -- pr <prNumber> [--apply]   Collect, triage, and show action summary (--apply posts to GitHub)
+  npm run dev -- monitor --once [--apply]  Run one sweep across open JS AutoPRs
+  npm run dev -- monitor [--apply]         Run the continuous long-running PR monitor`);
 }
 
 async function main(): Promise<void> {
@@ -24,6 +24,9 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
+  if (args.includes("--apply")) {
+    config.postGithubActions = true;
+  }
   const foundry = createFoundryClient(config);
 
   if (command === "setup-agents") {

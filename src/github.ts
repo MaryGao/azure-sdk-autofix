@@ -102,13 +102,16 @@ export function isNoiseComment(author: string, body: string): boolean {
 export class GitHubClient {
   constructor(private readonly token: string) {}
 
-  private async request<T>(apiPath: string): Promise<T> {
+  private async request<T>(apiPath: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`https://api.github.com${apiPath}`, {
+      ...init,
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${this.token}`,
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "azure-sdk-autofix",
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(init?.headers ?? {}),
       },
     });
     if (!response.ok) {
@@ -116,6 +119,32 @@ export class GitHubClient {
       throw new Error(`GitHub API ${apiPath} failed (${response.status}): ${text}`);
     }
     return (await response.json()) as T;
+  }
+
+  async replyToReviewComment(
+    repo: string,
+    prNumber: number,
+    commentId: number,
+    body: string,
+  ): Promise<{ html_url: string }> {
+    return this.request<{ html_url: string }>(
+      `/repos/${repo}/pulls/${prNumber}/comments/${commentId}/replies`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      },
+    );
+  }
+
+  async createIssueComment(
+    repo: string,
+    prNumber: number,
+    body: string,
+  ): Promise<{ html_url: string }> {
+    return this.request<{ html_url: string }>(`/repos/${repo}/issues/${prNumber}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
   }
 
   private toSummary(raw: GitHubPrResponse): PullRequestSummary {
