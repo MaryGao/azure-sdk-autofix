@@ -63,12 +63,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Enforce draft-only safety invariants
+        env:
+          DRAFT_ONLY: ${{ inputs.draft_only }}
+          AUTO_APPROVE: ${{ inputs.auto_approve }}
+          AUTO_MERGE: ${{ inputs.auto_merge }}
         run: |
-          if [ "${{ inputs.draft_only }}" != "true" ]; then
+          if [ "$DRAFT_ONLY" != "true" ]; then
             echo "::error::draft_only must be 'true'. Refusing to run."
             exit 1
           fi
-          if [ "${{ inputs.auto_approve }}" != "false" ] || [ "${{ inputs.auto_merge }}" != "false" ]; then
+          if [ "$AUTO_APPROVE" != "false" ] || [ "$AUTO_MERGE" != "false" ]; then
             echo "::error::auto_approve and auto_merge must both be 'false'. Refusing to run."
             exit 1
           fi
@@ -102,6 +106,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
 
       - name: Apply structured Fix Agent edits atomically
         env:

@@ -103,10 +103,15 @@ const NOISE_AUTHORS = new Set([
   "azure-sdk-automation[bot]",
 ]);
 
+export const AUTOFIX_COMMENT_MARKER = "<!-- azure-sdk-autofix -->";
+
 const NOISE_BODY_MARKERS = [
   "<!-- AzurePipelinesStatusComment -->",
   "<!-- api-review-hub:",
   "## Next Steps to Merge",
+  AUTOFIX_COMMENT_MARKER,
+  "Confirmed as a tooling issue, tracked in ",
+  "— Needs human investigation (",
 ];
 
 export function isJsMgmtAutoPr(pr: Pick<PullRequestSummary, "author" | "title" | "labels">): boolean {

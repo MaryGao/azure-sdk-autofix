@@ -93,6 +93,12 @@ describe("GitHub PR and comment filtering", () => {
     expect(isNoiseComment("azure-pipelines[bot]", "Azure Pipelines status")).toBe(true);
     expect(isNoiseComment("github-actions[bot]", "## Next Steps to Merge\n- CodeQL")).toBe(true);
     expect(
+      isNoiseComment("MaryGao", "Confirmed as a tooling issue, tracked in https://example.com\n\n<!-- azure-sdk-autofix -->"),
+    ).toBe(true);
+    expect(
+      isNoiseComment("MaryGao", "@MaryGao — Needs human investigation (undetermined, owner=unknown)."),
+    ).toBe(true);
+    expect(
       isNoiseComment(
         "copilot-pull-request-reviewer[bot]",
         "### Needs a closer look\nMissing changelog entry.",

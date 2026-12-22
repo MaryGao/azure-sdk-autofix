@@ -1,6 +1,6 @@
 import { AppConfig } from "../config.js";
 import { buildSdkFixWorkflowAction } from "../fix/runner.js";
-import { GitHubClient, parseIssueRef } from "../github.js";
+import { AUTOFIX_COMMENT_MARKER, GitHubClient, parseIssueRef } from "../github.js";
 import {
   FixDispatchResult,
   PlannedAction,
@@ -498,11 +498,14 @@ export async function executeFollowUpActions(
               createdSubIssueUrl,
             )
           : action.commentBody;
+      const markedBody = resolvedBody.includes(AUTOFIX_COMMENT_MARKER)
+        ? resolvedBody
+        : `${resolvedBody}\n\n${AUTOFIX_COMMENT_MARKER}`;
       const posted = await github.replyToReviewComment(
         repo,
         prNumber,
         action.replyToCommentId,
-        resolvedBody,
+        markedBody,
       );
       results.push({
         ...action,
@@ -521,7 +524,10 @@ export async function executeFollowUpActions(
               createdSubIssueUrl,
             )
           : action.commentBody;
-      const posted = await github.createIssueComment(repo, prNumber, resolvedBody);
+      const markedBody = resolvedBody.includes(AUTOFIX_COMMENT_MARKER)
+        ? resolvedBody
+        : `${resolvedBody}\n\n${AUTOFIX_COMMENT_MARKER}`;
+      const posted = await github.createIssueComment(repo, prNumber, markedBody);
       results.push({
         ...action,
         commentBody: resolvedBody,

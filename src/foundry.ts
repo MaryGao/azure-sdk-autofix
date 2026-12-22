@@ -220,27 +220,46 @@ export class LiveFoundryAgentClient implements FoundryAgentClient {
     const endpoint = this.config.foundryProjectEndpoint.replace(/\/+$/, "");
     const url = `${endpoint}/openai/responses?api-version=${encodeURIComponent(this.config.foundryApiVersion)}`;
     const authHeaders = await this.getAuthHeaders();
-
-    const startedAt = performance.now();
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders,
+    const requestBody = JSON.stringify({
+      agent: {
+        name: agentName,
+        type: "agent_reference",
       },
-      body: JSON.stringify({
-        agent: {
-          name: agentName,
-          type: "agent_reference",
-        },
-        input: JSON.stringify(payload, null, 2),
-      }),
+      input: JSON.stringify(payload, null, 2),
     });
-    const latencyMs = Math.round(performance.now() - startedAt);
 
-    if (!response.ok) {
+    const maxRetries = 3;
+    let response: Response | undefined;
+    let latencyMs = 0;
+
+    for (let attempt = 0; ; attempt++) {
+      const startedAt = performance.now();
+      response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
+        body: requestBody,
+      });
+      latencyMs = Math.round(performance.now() - startedAt);
+
+      if (response.ok) {
+        break;
+      }
+
+      const retryable = response.status === 429 || response.status >= 500;
       const text = await response.text();
-      throw new Error(`Foundry agent "${agentName}" call failed (${response.status}): ${text}`);
+      if (!retryable || attempt >= maxRetries) {
+        throw new Error(`Foundry agent "${agentName}" call failed (${response.status}): ${text}`);
+      }
+
+      const retryAfterSec = Number(response.headers.get("retry-after"));
+      const delayMs =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 60_000)
+          : Math.min(2_000 * 2 ** attempt, 30_000);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
     const body = (await response.json()) as {
